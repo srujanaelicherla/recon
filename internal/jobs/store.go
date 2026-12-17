@@ -16,7 +16,10 @@ import (
 	"github.com/srujanaelicherla/recon/internal/platform/id"
 )
 
-const KindPing = "ping"
+const (
+	KindPing   = "ping"
+	KindImport = "import_batch"
+)
 
 type Job struct {
 	ID             uuid.UUID       `json:"id"`

@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/srujanaelicherla/recon/internal/db"
+	"github.com/srujanaelicherla/recon/internal/imports"
 	"github.com/srujanaelicherla/recon/internal/jobs"
 	"github.com/srujanaelicherla/recon/internal/platform/config"
 )
@@ -45,7 +46,8 @@ func run(log *slog.Logger) error {
 		ID:    workerID,
 		Log:   log,
 		Handlers: map[string]jobs.Handler{
-			jobs.KindPing: jobs.Ping,
+			jobs.KindPing:   jobs.Ping,
+			jobs.KindImport: (&imports.Service{Pool: pool}).Job,
 		},
 	}
 	log.Info("worker started", "worker", workerID)

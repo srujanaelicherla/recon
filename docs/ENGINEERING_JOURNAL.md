@@ -26,3 +26,11 @@ See `docs/adr`. The choices that will be most expensive to reverse are integer m
 - Browser check against the running API: signup for `phase1.browser@example.com` returned 201, workspace create returned 201, settings PATCH returned 200, logout returned 200, and `/app` then redirected to `/login`. Defaults shown were owner, INR, Asia/Kolkata, financial year month 4, and automatic match posting off.
 - `docker info --format '{{.ServerVersion}}'` failed: `Cannot connect to the Docker daemon at unix:///Users/srujanaelicherla/.docker/run/docker.sock`. `open -a Docker` did not bring the engine up during this session. Compose was not executed.
 - No `.env` file was created. No Supabase project was created. No cloud resource was provisioned. Phase 0 documents were kept.
+
+## 2026-12-17 — Phase 2 invoices
+
+- `go test -race -count=1 -timeout 180s ./internal/...` exited 0 after `migrations/002_invoices.sql`. The invoice subtest checked 1.5 × ₹100.00 at 18% = 17_700 paise, financial-year numbers `INV-2026-0001` and `INV-2025-0001`, a 409 on a reused idempotency key, a 404 across workspaces, a 403 for a viewer, a credit that leaves the invoice partially paid, and three ledger entries that each sum to zero.
+- The first invoice list query failed with `conn busy` because line queries ran while the invoice rows were still open on the same transaction. Closing the rows before loading lines fixed it.
+- A due date of 2026-06-30 was already overdue on 2026-12-17, so the fixture due date for the unpaid case is 2099-06-30.
+- Browser, on the existing Studio Books workspace: Northwind Studio, a draft whose stored total was ₹177.00, issue number `SB-2026-0001` (the prefix had been changed earlier), a public page, and a ₹50.00 credit that left ₹127.00 on the invoice, the customer, and the overview. The public request was logged as `/v1/public/invoices/:token`.
+- `002_invoices.sql` is now in local database `recon`. The API on `:8080` was restarted so it serves the new routes. Docker is still down. Compose was not run.

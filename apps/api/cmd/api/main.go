@@ -10,9 +10,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/srujanaelicherla/recon/internal/allocate"
 	"github.com/srujanaelicherla/recon/internal/api"
 	"github.com/srujanaelicherla/recon/internal/auth"
+	"github.com/srujanaelicherla/recon/internal/billing"
 	"github.com/srujanaelicherla/recon/internal/db"
+	"github.com/srujanaelicherla/recon/internal/imports"
+	"github.com/srujanaelicherla/recon/internal/matching"
 	"github.com/srujanaelicherla/recon/internal/platform/config"
 	"github.com/srujanaelicherla/recon/internal/platform/httpx"
 	"github.com/srujanaelicherla/recon/internal/platform/limit"
@@ -63,6 +67,10 @@ func run(log *slog.Logger) error {
 		},
 		Tokens:     tokens,
 		Workspaces: &workspaces.Service{Pool: pool},
+		Billing:    &billing.Service{Pool: pool},
+		Imports:    &imports.Service{Pool: pool},
+		Matching:   &matching.Service{Pool: pool, Allocate: &allocate.Service{Pool: pool}},
+		Allocate:   &allocate.Service{Pool: pool},
 		AuthMode:   cfg.AuthMode,
 		CORSOrigin: cfg.CORSOrigin,
 		Limiter:    &limit.Limiter{Limit: 20, Window: time.Minute},

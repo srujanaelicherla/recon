@@ -29,6 +29,10 @@ func CanEnqueueJob(role string) bool {
 	return role == RoleOwner || role == RoleAdministrator || role == RoleAccountant
 }
 
+func CanRecordBooks(role string) bool {
+	return role == RoleOwner || role == RoleAdministrator || role == RoleAccountant
+}
+
 func CanRead(role string) bool {
 	switch role {
 	case RoleOwner, RoleAdministrator, RoleAccountant, RoleViewer:

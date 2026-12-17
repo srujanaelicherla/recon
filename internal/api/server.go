@@ -12,9 +12,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/srujanaelicherla/recon/internal/allocate"
 	"github.com/srujanaelicherla/recon/internal/auth"
+	"github.com/srujanaelicherla/recon/internal/billing"
 	"github.com/srujanaelicherla/recon/internal/db"
+	"github.com/srujanaelicherla/recon/internal/imports"
 	"github.com/srujanaelicherla/recon/internal/jobs"
+	"github.com/srujanaelicherla/recon/internal/matching"
 	"github.com/srujanaelicherla/recon/internal/platform/config"
 	"github.com/srujanaelicherla/recon/internal/platform/httpx"
 	"github.com/srujanaelicherla/recon/internal/platform/limit"
@@ -27,6 +31,10 @@ type Server struct {
 	Auth       *auth.Service
 	Tokens     *auth.Tokens
 	Workspaces *workspaces.Service
+	Billing    *billing.Service
+	Imports    *imports.Service
+	Matching   *matching.Service
+	Allocate   *allocate.Service
 	AuthMode   string
 	CORSOrigin string
 	Limiter    *limit.Limiter
@@ -53,6 +61,39 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/members", s.withAuth(s.addMember))
 	mux.HandleFunc("PATCH /v1/workspaces/{workspaceID}/members/{userID}", s.withAuth(s.changeRole))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/audit", s.withAuth(s.audit))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/customers", s.withAuth(s.createCustomer))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/customers", s.withAuth(s.listCustomers))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/customers/{customerID}", s.withAuth(s.getCustomer))
+	mux.HandleFunc("PATCH /v1/workspaces/{workspaceID}/customers/{customerID}", s.withAuth(s.updateCustomer))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/invoices", s.withAuth(s.createInvoice))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/invoices", s.withAuth(s.listInvoices))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/invoices/{invoiceID}", s.withAuth(s.getInvoice))
+	mux.HandleFunc("PATCH /v1/workspaces/{workspaceID}/invoices/{invoiceID}", s.withAuth(s.updateInvoice))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/invoices/{invoiceID}/issue", s.withAuth(s.issueInvoice))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/invoices/{invoiceID}/cancel", s.withAuth(s.cancelInvoice))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/invoices/{invoiceID}/credit-notes", s.withAuth(s.creditInvoice))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/invoices/{invoiceID}/duplicate", s.withAuth(s.duplicateInvoice))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/invoices/{invoiceID}/link", s.withAuth(s.invoiceLink))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/invoices/{invoiceID}/link/revoke", s.withAuth(s.revokeInvoiceLink))
+	mux.HandleFunc("GET /v1/public/invoices/{token}", s.publicInvoice)
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/source-accounts", s.withAuth(s.createAccount))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/source-accounts", s.withAuth(s.listAccounts))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/imports", s.withAuth(s.uploadImport))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/imports", s.withAuth(s.listImports))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/imports/{importID}", s.withAuth(s.getImport))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/imports/{importID}/mapping", s.withAuth(s.mapImport))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/imports/{importID}/rows/{rowID}/decision", s.withAuth(s.decideRow))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/imports/{importID}/confirm", s.withAuth(s.confirmImport))
+	mux.HandleFunc("DELETE /v1/workspaces/{workspaceID}/imports/{importID}/file", s.withAuth(s.deleteImportFile))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/transactions", s.withAuth(s.listTransactions))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/transactions", s.withAuth(s.createTransaction))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/reconciliation/suggestions/generate", s.withAuth(s.generateSuggestions))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/reconciliation/suggestions", s.withAuth(s.listSuggestions))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/reconciliation/suggestions/{suggestionID}/confirm", s.withAuth(s.confirmSuggestion))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/reconciliation/suggestions/{suggestionID}/reject", s.withAuth(s.rejectSuggestion))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/allocations", s.withAuth(s.createAllocation))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/allocations/{allocationID}/reverse", s.withAuth(s.reverseAllocation))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/reports/overview", s.withAuth(s.overviewReport))
 	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/jobs/ping", s.withAuth(s.pingJob))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/jobs", s.withAuth(s.listJobs))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/jobs/{jobID}", s.withAuth(s.getJob))

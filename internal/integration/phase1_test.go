@@ -20,10 +20,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/srujanaelicherla/recon/internal/allocate"
 	"github.com/srujanaelicherla/recon/internal/api"
 	"github.com/srujanaelicherla/recon/internal/auth"
+	"github.com/srujanaelicherla/recon/internal/billing"
 	"github.com/srujanaelicherla/recon/internal/db"
+	"github.com/srujanaelicherla/recon/internal/imports"
 	"github.com/srujanaelicherla/recon/internal/jobs"
+	"github.com/srujanaelicherla/recon/internal/matching"
 	"github.com/srujanaelicherla/recon/internal/platform/limit"
 	"github.com/srujanaelicherla/recon/internal/workspaces"
 	"golang.org/x/crypto/bcrypt"
@@ -82,8 +86,8 @@ func TestPhase1(t *testing.T) {
 	if err := migrator.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 1 {
-		t.Fatalf("schema_migrations = %d, want 1 after a second apply", versions)
+	if versions != 3 {
+		t.Fatalf("schema_migrations = %d, want 3 after a second apply", versions)
 	}
 
 	appPool := mustPool(t, ctx, mustUserURL(t, dbURL, "recon_app", appPassword))
@@ -109,6 +113,10 @@ func TestPhase1(t *testing.T) {
 		Auth:       authSvc,
 		Tokens:     tokens,
 		Workspaces: wsSvc,
+		Billing:    &billing.Service{Pool: appPool},
+		Imports:    &imports.Service{Pool: appPool},
+		Matching:   &matching.Service{Pool: appPool, Allocate: &allocate.Service{Pool: appPool}},
+		Allocate:   &allocate.Service{Pool: appPool},
 		AuthMode:   "hmac",
 		CORSOrigin: "http://localhost:5173",
 		Limiter:    &limit.Limiter{Limit: 100, Window: time.Minute},
@@ -394,6 +402,149 @@ func TestPhase1(t *testing.T) {
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("worker did not shut down after the in-flight job")
+		}
+	})
+
+	t.Run("invoices round issue credit and stay inside the workspace", func(t *testing.T) {
+		reset()
+		owner := register(t, httpSrv.URL, "owner@example.com", "Owner One")
+		other := register(t, httpSrv.URL, "other@example.com", "Other Two")
+		viewer := register(t, httpSrv.URL, "viewer@example.com", "View Person")
+		created := postJSON(t, httpSrv.URL+"/v1/workspaces", map[string]any{
+			"name": "Northwind", "business_type": "freelancer",
+		}, owner.AccessToken, http.StatusCreated)
+		workspaceID, _ := created["id"].(string)
+		postJSON(t, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/members", map[string]string{
+			"email": "viewer@example.com", "role": "viewer",
+		}, owner.AccessToken, http.StatusCreated)
+
+		if code, _ := call(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/customers", map[string]any{
+			"display_name": "Viewer Cannot",
+		}, viewer.AccessToken); code != http.StatusForbidden {
+			t.Fatalf("viewer create customer status %d", code)
+		}
+		customer := postJSON(t, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/customers", map[string]any{
+			"display_name": "Asha Rao", "email": "asha@example.com", "payment_terms_days": 15,
+		}, owner.AccessToken, http.StatusCreated)
+		if customer["currency"] != "INR" || customer["outstanding_minor"] != float64(0) {
+			t.Fatalf("customer = %#v", customer)
+		}
+		customerID, _ := customer["id"].(string)
+
+		invoice := postJSON(t, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices", map[string]any{
+			"customer_id": customerID,
+			"currency":    "INR",
+			"issue_date":  "2026-06-01",
+			"due_date":    "2099-06-30",
+			"lines": []map[string]any{{
+				"description": "Design", "quantity_micros": 1_500_000, "unit_amount_minor": 10_000, "tax_rate_bps": 1800,
+			}},
+		}, owner.AccessToken, http.StatusCreated)
+		if invoice["total_minor"] != float64(17_700) || invoice["tax_minor"] != float64(2_700) || invoice["subtotal_minor"] != float64(15_000) {
+			t.Fatalf("totals = %#v", invoice)
+		}
+		if invoice["status"] != "draft" || invoice["number"] != nil {
+			t.Fatalf("draft = %#v", invoice)
+		}
+		invoiceID, _ := invoice["id"].(string)
+
+		issued := sendJSON(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID+"/issue", nil, owner.AccessToken, http.StatusOK, "issue-key-0001")
+		if issued["number"] != "INV-2026-0001" || issued["derived_state"] != "unpaid" || issued["outstanding_minor"] != float64(17_700) {
+			t.Fatalf("issued = %#v", issued)
+		}
+		again := sendJSON(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID+"/issue", nil, owner.AccessToken, http.StatusOK, "issue-key-0001")
+		if again["number"] != "INV-2026-0001" {
+			t.Fatalf("replay = %#v", again)
+		}
+
+		prior := postJSON(t, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices", map[string]any{
+			"customer_id": customerID, "currency": "INR", "issue_date": "2026-01-15", "due_date": "2026-02-01",
+			"lines": []map[string]any{{"description": "Earlier", "quantity_micros": 1_000_000, "unit_amount_minor": 500, "tax_rate_bps": 0}},
+		}, owner.AccessToken, http.StatusCreated)
+		if code, _ := call(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+prior["id"].(string)+"/issue", nil, owner.AccessToken, "issue-key-0001"); code != http.StatusConflict {
+			t.Fatalf("reused key status %d", code)
+		}
+		january := sendJSON(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+prior["id"].(string)+"/issue", nil, owner.AccessToken, http.StatusOK, "issue-key-0002")
+		if january["number"] != "INV-2025-0001" || january["derived_state"] != "overdue" {
+			t.Fatalf("january invoice = %#v", january)
+		}
+
+		if code, _ := call(t, http.MethodGet, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID, nil, other.AccessToken); code != http.StatusNotFound {
+			t.Fatalf("cross workspace invoice status %d", code)
+		}
+
+		credited := sendJSON(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID+"/credit-notes", map[string]any{
+			"amount_minor": 2_700, "reason": "Scope reduced",
+		}, owner.AccessToken, http.StatusOK, "credit-key-0001")
+		creditedInvoice, _ := credited["invoice"].(map[string]any)
+		if creditedInvoice["credited_minor"] != float64(2_700) || creditedInvoice["outstanding_minor"] != float64(15_000) || creditedInvoice["derived_state"] != "partially_paid" {
+			t.Fatalf("credited = %#v", credited)
+		}
+		if code, _ := call(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID+"/credit-notes", map[string]any{
+			"amount_minor": 1, "reason": "Too much",
+		}, owner.AccessToken, "credit-key-0001"); code != http.StatusConflict {
+			t.Fatalf("credit key reuse status %d", code)
+		}
+		if code, _ := call(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID+"/credit-notes", map[string]any{
+			"amount_minor": 20_000, "reason": "Too much",
+		}, owner.AccessToken, "credit-key-0002"); code != http.StatusUnprocessableEntity {
+			t.Fatalf("oversized credit status %d", code)
+		}
+		if code, _ := call(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID+"/cancel", nil, owner.AccessToken, "cancel-key-0001"); code != http.StatusConflict {
+			t.Fatalf("cancel with credit status %d", code)
+		}
+
+		var entries int
+		var balanced bool
+		if err := migrator.QueryRow(ctx, `
+			SELECT count(*), bool_and(total = 0)
+			FROM (
+				SELECT sum(amount_minor) AS total
+				FROM ledger_lines
+				WHERE workspace_id = $1
+				GROUP BY entry_id
+			) sums`, workspaceID).Scan(&entries, &balanced); err != nil {
+			t.Fatal(err)
+		}
+		if entries != 3 || !balanced {
+			t.Fatalf("ledger entries = %d balanced = %v", entries, balanced)
+		}
+
+		link := sendJSON(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID+"/link", nil, owner.AccessToken, http.StatusOK, "link-key-0001")
+		token, _ := link["token"].(string)
+		if len(token) < 32 {
+			t.Fatalf("token = %q", token)
+		}
+		publicInvoice := getJSON(t, httpSrv.URL+"/v1/public/invoices/"+token, "", http.StatusOK)
+		if publicInvoice["number"] != "INV-2026-0001" || publicInvoice["outstanding_minor"] != float64(15_000) || publicInvoice["business_name"] != "Northwind" {
+			t.Fatalf("public = %#v", publicInvoice)
+		}
+		if code, _ := call(t, http.MethodGet, httpSrv.URL+"/v1/public/invoices/not-a-real-token-with-enough-length", nil, ""); code != http.StatusNotFound {
+			t.Fatalf("bad token status %d", code)
+		}
+		sendJSON(t, http.MethodPost, httpSrv.URL+"/v1/workspaces/"+workspaceID+"/invoices/"+invoiceID+"/link/revoke", nil, owner.AccessToken, http.StatusOK)
+		if code, _ := call(t, http.MethodGet, httpSrv.URL+"/v1/public/invoices/"+token, nil, ""); code != http.StatusNotFound {
+			t.Fatalf("revoked token status %d", code)
+		}
+
+		tx, err := migrator.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entryID uuid.UUID
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO ledger_entries (id, workspace_id, currency, kind, source_type, source_id, idempotency_key)
+			VALUES (gen_random_uuid(), $1, 'INR', 'issue_invoice', 'invoice', $2, 'unbalanced-key')
+			RETURNING id`, workspaceID, invoiceID).Scan(&entryID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ledger_lines (id, entry_id, workspace_id, account, amount_minor, currency)
+			VALUES (gen_random_uuid(), $1, $2, 'accounts_receivable', 10, 'INR')`, entryID, workspaceID); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err == nil {
+			t.Fatal("unbalanced ledger entry committed")
 		}
 	})
 }

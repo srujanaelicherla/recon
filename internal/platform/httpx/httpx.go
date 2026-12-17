@@ -104,10 +104,14 @@ func Logging(log *slog.Logger, next http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
+		path := r.URL.Path
+		if strings.HasPrefix(path, "/v1/public/invoices/") {
+			path = "/v1/public/invoices/:token"
+		}
 		log.Info("request",
 			"request_id", RequestID(r.Context()),
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", path,
 			"status", sw.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 		)

@@ -4,9 +4,10 @@ info:
   version: 0.1.0
   summary: MVP contract for the Recon financial reconciliation API.
   description: >
-    Phase 0 target contract for the full product. Phase 1 implements health,
-    HMAC or Supabase authentication, workspaces, membership, and the ping job.
-    Invoice, import, reconciliation, and report paths are not implemented.
+    Phase 0 target contract for the full product. Phase 2 implements health,
+    HMAC or Supabase authentication, workspaces, customers, invoice drafts,
+    issue, cancel, credit notes, and the public invoice link. Import,
+    reconciliation, allocation, and report paths are not implemented.
     Amounts are integers in minor units. The browser sends a Supabase access
     token or, in local and CI environments only, an HMAC development token.
     Cross-workspace identifiers return 404.
@@ -209,6 +210,46 @@ paths:
                 $ref: "#/components/schemas/Invoice"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/workspaces/{workspace_id}/invoices/{invoice_id}/credit-notes:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - $ref: "#/components/parameters/InvoiceId"
+    post:
+      tags: [invoices]
+      summary: Issue a credit note against an issued invoice
+      operationId: createCreditNote
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_minor, reason]
+              properties:
+                amount_minor:
+                  type: integer
+                  minimum: 1
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Credit note and the updated invoice. A retry with the same key returns the same body.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credit_note, invoice]
+                properties:
+                  credit_note:
+                    $ref: "#/components/schemas/CreditNote"
+                  invoice:
+                    $ref: "#/components/schemas/Invoice"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Invalid"
   /v1/public/invoices/{token}:
     get:
       tags: [invoices]
@@ -657,7 +698,8 @@ components:
           format: uuid
         currency:
           type: string
-          const: INR
+          pattern: "^[A-Z]{3}$"
+          description: Must equal the workspace base currency. There is no conversion.
         issue_date:
           type: string
           format: date
@@ -703,11 +745,62 @@ components:
         data_origin:
           type: string
           enum: [user, demo]
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/InvoiceLine"
+    InvoiceLine:
+      type: object
+      required: [id, description, quantity_micros, unit_amount_minor, tax_rate_bps, tax_minor, line_total_minor]
+      properties:
+        id:
+          type: string
+          format: uuid
+        description:
+          type: string
+        quantity_micros:
+          type: integer
+        unit_amount_minor:
+          type: integer
+        discount_minor:
+          type: integer
+        tax_rate_bps:
+          type: integer
+        tax_minor:
+          type: integer
+        line_total_minor:
+          type: integer
+    CreditNote:
+      type: object
+      required: [id, invoice_id, number, amount_minor, currency, reason, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoice_id:
+          type: string
+          format: uuid
+        number:
+          type: string
+        amount_minor:
+          type: integer
+        currency:
+          type: string
+        reason:
+          type: string
+        status:
+          type: string
+          enum: [issued, cancelled]
+        issued_at:
+          type: string
+          format: date-time
     PublicInvoice:
       type: object
-      required: [number, currency, total_minor, outstanding_minor, status]
+      required: [business_name, customer_name, number, currency, total_minor, outstanding_minor, status, lines]
       properties:
         business_name:
+          type: string
+        customer_name:
           type: string
         number:
           type: string
@@ -720,10 +813,30 @@ components:
         outstanding_minor:
           type: integer
         due_date:
-          type: string
+          type: [string, "null"]
           format: date
         payment_instructions:
           type: string
+        lines:
+          type: array
+          items:
+            type: object
+            required: [description, quantity_micros, unit_amount_minor, tax_rate_bps, tax_minor, line_total_minor]
+            properties:
+              description:
+                type: string
+              quantity_micros:
+                type: integer
+              unit_amount_minor:
+                type: integer
+              discount_minor:
+                type: integer
+              tax_rate_bps:
+                type: integer
+              tax_minor:
+                type: integer
+              line_total_minor:
+                type: integer
     ImportMapping:
       type: object
       required: [date_column, date_format, description_column, amount_mode]

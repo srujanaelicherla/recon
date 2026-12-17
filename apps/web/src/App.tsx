@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom"
 import { useAuth } from "./auth"
 import { Landing } from "./pages/Landing"
 import { LoginPage, SignupPage } from "./pages/AuthForms"
+import { PublicInvoicePage } from "./pages/PublicInvoice"
 import { WorkspaceApp } from "./pages/WorkspaceApp"
 
 export function AppRoutes() {
@@ -11,6 +12,7 @@ export function AppRoutes() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
+      <Route path="/i/:token" element={<PublicInvoicePage />} />
       <Route path="/app/*" element={<Protected><WorkspaceApp /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

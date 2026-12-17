@@ -1,6 +1,124 @@
 # Implementation status
 
-Last updated: 2026-12-17. Phase 1 foundation is implemented. Phase 2 has not started. Stop here until Phase 1 is approved.
+Last updated: 2026-12-17. Phase 2 (customers and invoices) is implemented. Stop here until it is approved. Do not start imports.
+
+## Phase 2 — Customers and invoices
+
+Customers, draft invoices, issue, credit notes, and a public invoice link are implemented. Bank imports, matching, and payment allocations are not.
+
+### What works
+
+- Customers belong to one workspace. Outstanding is the SQL sum of issued-invoice outstanding in that customer's currency. Archived customers are hidden from the list.
+- A draft has no number. The server prices every line in integer arithmetic: line extension is `round(quantity_micros * unit_amount_minor / 1_000_000)`, line tax is `round(extension * tax_rate_bps / 10_000)`, and the invoice total is the sum of the lines. A client-supplied total is ignored. A line total must be at least 1 minor unit.
+- The worked fixture is 1.5 hours (1_500_000 micros) at ₹100.00 (10_000 paise) with GST 18% (1_800 basis points): extension 15_000, tax 2_700, total 17_700. Half a unit rounds away from zero. One paise at 5_000 basis points becomes 1 paise of tax.
+- Issuing assigns `{prefix}-{fy}-{seq}` in the same transaction as the receivable journal: debit `accounts_receivable`, credit `invoiced`. The financial year starts in April, so 2026-06-01 is `INV-2026-0001` and 2026-01-15 is `INV-2025-0001`. A rollback does not burn the number.
+- Derived state is computed, not stored: draft, unpaid, partially paid, paid, overdue, cancelled. Overdue uses the workspace calendar date. `allocated_minor` stays 0 because payments are not in this phase.
+- A credit note posts the reverse receivable journal and increases `credited_minor` only when the credit fits inside the remaining total. Cancelling an issued invoice that already has a credit or allocation is rejected. Cancelling a clean issued invoice reverses the journal. Cancelling a draft posts nothing.
+- Issue, cancel, credit, and public-link creation require an `Idempotency-Key`. The same key and same request return the stored response. The same key with a different body is 409. The raw public token is kept only in that stored response so a retry returns the same link. Lookup uses the SHA-256 of the token. Request logs replace the token path with `/v1/public/invoices/:token`.
+- Owner, administrator, and accountant can record books. A viewer is 403. A workspace the caller cannot see is 404.
+- The React app can create a customer, save a one-line draft, issue it, open the public link, and issue a credit note. The preview uses the same rounding as the server. The page shows the totals the server stored. Transactions, Imports, Reconcile, and Reports stay disabled.
+
+### Files created
+
+- `migrations/002_invoices.sql`
+- `internal/money/money.go`, `internal/money/money_test.go`
+- `internal/billing/customers.go`, `internal/billing/invoices.go`
+- `internal/api/billing.go`
+- `apps/web/src/money.ts`, `apps/web/src/money.test.ts`
+- `apps/web/src/pages/Customers.tsx`, `apps/web/src/pages/Invoices.tsx`, `apps/web/src/pages/PublicInvoice.tsx`
+
+### Files modified
+
+- `internal/api/server.go`, `internal/platform/httpx/httpx.go`, `apps/api/cmd/api/main.go`
+- `internal/workspaces/access.go` (`CanRecordBooks`)
+- `internal/integration/phase1_test.go` (invoice subtest; migration count is now 2)
+- `apps/web/src/api.ts`, `apps/web/src/App.tsx`, `apps/web/src/pages/WorkspaceApp.tsx`
+- `README.md`, `IMPLEMENTATION_STATUS.md`, `docs/ENGINEERING_JOURNAL.md`, `docs/openapi/openapi.yaml`
+
+### Decisions and trade-offs
+
+- The receivable journal is posted on issue, cancel, and credit now, because issuing an invoice creates the receivable. Allocations, imports, and reversals of payments wait for later phases.
+- A draft number is NULL. PostgreSQL allows multiple nulls under the unique number constraint, so unpublished drafts do not consume `INV-…` numbers.
+- One tax rate per line. CGST and SGST are not split into component rows.
+- Invoice currency must match the workspace base currency. A USD workspace can invoice in USD. There is no exchange rate.
+- The public link is a capability URL. The hash is what the unauthenticated lookup uses. Creating a new link replaces the previous one.
+- The invoice editor saves one line and does not expose draft edits, cancel, or duplicate, even though those API routes exist.
+
+### Tests actually run
+
+From the repo root, exit 0:
+
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+gofmt -w internal apps
+TEST_DATABASE_ADMIN_URL='postgres://srujanaelicherla@localhost:5432/postgres?sslmode=disable' \
+  go test -race -count=1 -timeout 180s ./internal/...
+```
+
+| Package | Result |
+| --- | --- |
+| `internal/api` | ok, 1.631s |
+| `internal/auth` | ok, 2.148s |
+| `internal/integration` | ok, 4.639s (`TestPhase1`, including the invoice subtest) |
+| `internal/money` | ok, 3.304s |
+| `internal/platform/config` | ok, 2.846s |
+| `internal/workspaces` | ok, 2.410s |
+
+The invoice subtest checks the 17_700 paise fixture, `INV-2026-0001` for 1 June 2026, `INV-2025-0001` and overdue for 15 January 2026, idempotent replay, a reused key returning 409, a cross-workspace read returning 404, a viewer create returning 403, a ₹27.00 credit leaving ₹150.00 outstanding and `partially_paid`, an oversized credit returning 422, cancel-after-credit returning 409, three balanced ledger entries, a public token, and a revoked token returning 404. The test database is created and dropped as `recon_phase1`. `schema_migrations` is expected to contain two rows.
+
+Frontend, from `apps/web`, all exit 0:
+
+- `npm run typecheck`
+- `npm run lint`
+- `npm test` — Vitest 3.2.7, 5 passed (`money.test.ts` 3, `app.test.tsx` 2)
+- `npm run build` — Vite 7.3.8, 93 modules, built in 777ms
+
+Browser, signed in as `phase1.browser@example.com` on workspace Studio Books (invoice prefix already set to `SB`):
+
+- Overview started at "No invoices yet" and kept Transactions, Imports, Reconcile, and Reports disabled.
+- Created customer Northwind Studio. Outstanding was ₹0.00.
+- Saved a draft for 1.5 × ₹100.00 at 18%. The preview and the stored invoice were both ₹177.00, with subtotal ₹150.00 and tax ₹27.00.
+- Issue produced `SB-2026-0001`, state Unpaid, due 2027-01-01, outstanding ₹177.00.
+- The public page at `/i/{token}` showed Studio Books, Northwind Studio, that number, and no other workspace data. The API log recorded the path as `/v1/public/invoices/:token`.
+- A ₹50.00 credit for "Goodwill adjustment" left ₹127.00 outstanding, state Partially paid. The customer row and the overview both showed ₹127.00.
+- At a 390px-wide viewport the navigation stacks above the customer form.
+
+`002_invoices.sql` is applied to local database `recon`. The API was restarted on `:8080` with `auth_mode=hmac`. Vite stayed on `http://localhost:5173`.
+
+### Not verified
+
+- Docker is still not accepting connections at `unix:///Users/srujanaelicherla/.docker/run/docker.sock`. Compose was not run. The SQL ran on PostgreSQL 14.19.
+- GitHub Actions has not run.
+- The invoice screen does not yet exercise cancel, duplicate, multi-line drafts, or a viewer session in the browser. Those paths are covered by the Go test, except duplicate and multi-line, which are implemented and not separately asserted in the browser.
+- Supabase is still unconfigured.
+
+### Outstanding risks
+
+- Phase 1 risks still apply: the development HMAC secret, RLS as a backstop rather than a stolen-password defense, in-process rate limits, and no password-reset email in HMAC mode.
+- The raw public token is stored inside `idempotency_keys.response` so a retry can return the same link. A member who can read that table can read the token. The public lookup uses only the hash.
+- `allocated_minor` is always 0. Outstanding falls only when a credit note is issued. The overview says payments are not recorded.
+- Editing a customer without sending `archived: true` clears `archived_at`. The current form does not archive.
+- Credit notes cannot be cancelled in this phase.
+- One GST rate is stored per line. A later CGST/SGST split would be a new table, not a reinterpretation of `tax_rate_bps`.
+
+### Suggested commit message
+
+```text
+Add customers, invoice drafts, and receivable journals.
+
+Price lines in integer paise, issue a financial-year number with the receivable, and keep a public invoice link behind a hashed token.
+```
+
+Nothing in Phase 2 has been committed.
+
+### What to understand from this phase
+
+- 1.5 × ₹100.00 is 15_000 paise before tax because the quantity is stored in micros and the division rounds half away from zero. 18% of that is 2_700, not a float of 0.18.
+- The financial year label uses the workspace start month. January 2026 is still FY 2025 when the year starts in April.
+- A draft number is null so unpublished invoices do not consume the issued sequence. The counter increments in the same transaction as the number assignment.
+- Issuing posts the receivable immediately. A credit note reduces that receivable. A payment allocation is a later journal, and it is not implemented.
+- 404 means the invoice is not in a workspace you can see. 403 means you can see the workspace and your role cannot record books.
+- The idempotency key stores the response. Replaying it is safe. Reusing it for a different body is a conflict. The public token in that stored response is why a retry does not mint a second link.
 
 ## Phase 1 — Foundation
 
@@ -278,7 +396,7 @@ Each phase stops for approval. The detailed behavior for phases 1–6 is already
 
 | Tool | Result |
 | --- | --- |
-| Git | `main` tracking `origin/main`. Phase 0 docs were already committed. Phase 1 is uncommitted. |
+| Git | `main` tracking `origin/main`. Phase 0 docs were already committed. Phase 1 and Phase 2 are uncommitted. |
 | Go | 1.27.5 at `/opt/homebrew/bin/go` |
 | Node | v20.19.5, npm available, pnpm absent |
 | Python | 3.12.3 |

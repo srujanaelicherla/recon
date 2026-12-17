@@ -42,6 +42,61 @@ export type Workspace = {
   created_at: string
 }
 
+export type Customer = {
+  id: string
+  display_name: string
+  email: string | null
+  currency: string
+  payment_terms_days: number
+  outstanding_minor: number
+  archived: boolean
+}
+
+export type InvoiceLine = {
+  id: string
+  description: string
+  quantity_micros: number
+  unit_amount_minor: number
+  discount_minor: number
+  tax_rate_bps: number
+  tax_minor: number
+  line_total_minor: number
+}
+
+export type Invoice = {
+  id: string
+  customer_id: string
+  number: string | null
+  status: string
+  derived_state: string
+  currency: string
+  issue_date: string | null
+  due_date: string | null
+  subtotal_minor: number
+  discount_minor: number
+  tax_minor: number
+  total_minor: number
+  allocated_minor: number
+  credited_minor: number
+  outstanding_minor: number
+  data_origin: string
+  payment_instructions: string
+  lines: InvoiceLine[]
+}
+
+export type PublicInvoice = {
+  business_name: string
+  customer_name: string
+  number: string
+  status: string
+  currency: string
+  total_minor: number
+  outstanding_minor: number
+  due_date: string | null
+  payment_instructions: string
+  lines: InvoiceLine[]
+}
+
 export type Page<T> = {
   data: T[]
   page: { next_cursor: string | null; has_more: boolean }

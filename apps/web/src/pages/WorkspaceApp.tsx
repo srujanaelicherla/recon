@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react"
 import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom"
-import { request, type Page, type Session, type Workspace } from "../api"
+import { request, type Invoice, type Page, type Session, type Workspace } from "../api"
 import { useAuth } from "../auth"
+import { formatMoney } from "../money"
+import { Customers } from "./Customers"
+import { InvoiceDetail, InvoiceEditor, InvoiceList } from "./Invoices"
 
-const soon = ["Invoices", "Transactions", "Imports", "Reconcile", "Reports"]
+const soon = ["Transactions", "Imports", "Reconcile", "Reports"]
 const timezones = ["Asia/Kolkata", "Asia/Dubai", "Europe/London", "America/New_York", "America/Los_Angeles", "UTC"]
 const currencies = ["INR", "USD", "EUR", "GBP"]
 
@@ -42,6 +45,10 @@ export function WorkspaceApp() {
     }}>
       <Routes>
         <Route index element={<Overview workspace={active} />} />
+        <Route path="customers" element={<Customers workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
+        <Route path="invoices" element={<InvoiceList workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
+        <Route path="invoices/new" element={<InvoiceEditor workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
+        <Route path="invoices/:invoiceId" element={<InvoiceDetail workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
         <Route path="settings" element={<WorkspaceSettings workspace={active} onSaved={load} />} />
         <Route path="account" element={<AccountSettings />} />
         <Route path="new" element={<Onboarding onCreated={load} embedded />} />
@@ -70,6 +77,8 @@ function Shell({ workspaces, active, onSwitch, children }: {
         <Link to="/app/new" className="mt-3 block px-2 text-sm underline">New workspace</Link>
         <nav className="mt-8 grid gap-1 text-sm" aria-label="Workspace">
           <NavLink to="/app" end className="rounded-lg px-2 py-2 hover:bg-paper">Overview</NavLink>
+          <NavLink to="/app/customers" className="rounded-lg px-2 py-2 hover:bg-paper">Customers</NavLink>
+          <NavLink to="/app/invoices" className="rounded-lg px-2 py-2 hover:bg-paper">Invoices</NavLink>
           {soon.map((label) => (
             <button key={label} type="button" className="nav-soon rounded-lg px-2 py-2 text-left" disabled aria-disabled="true">
               {label} <span className="text-xs uppercase tracking-wide">Soon</span>
@@ -85,16 +94,60 @@ function Shell({ workspaces, active, onSwitch, children }: {
 }
 
 function Overview({ workspace }: { workspace: Workspace }) {
+  const auth = useAuth()
+  const [invoices, setInvoices] = useState<Invoice[] | null>(null)
+  const [more, setMore] = useState(false)
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    let cancelled = false
+    request<Page<Invoice>>(`/v1/workspaces/${workspace.id}/invoices`, { token: auth.accessToken })
+      .then((page) => {
+        if (cancelled) return
+        setInvoices(page.data)
+        setMore(page.page.has_more)
+      })
+      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not load invoices.") })
+    return () => { cancelled = true }
+  }, [auth.accessToken, workspace.id])
+
+  const issued = (invoices ?? []).filter((invoice) => invoice.status === "issued" && invoice.currency === workspace.base_currency)
+  const outstanding = issued.reduce((sum, invoice) => sum + invoice.outstanding_minor, 0)
+
   return (
     <main>
       <p className="text-sm text-muted">{workspace.role} · {workspace.base_currency} · {workspace.timezone}</p>
       <h1 className="mt-2 text-4xl">{workspace.name}</h1>
       {workspace.data_origin === "demo" ? <p className="mt-3 text-sm font-medium">Demonstration data</p> : null}
       <section className="mt-8 max-w-2xl rounded-2xl border border-line bg-card p-6">
-        <h2 className="text-2xl">No invoices or payments yet</h2>
-        <p className="mt-3 leading-relaxed text-muted">
-          This workspace stores your business settings. Invoice totals, cash received, and unmatched payments will appear here after those features are built. There is nothing to reconcile in this build.
-        </p>
+        {error ? <p role="alert">{error}</p> : null}
+        {invoices === null && !error ? <p>Loading invoices…</p> : null}
+        {invoices && invoices.length === 0 ? (
+          <>
+            <h2 className="text-2xl">No invoices yet</h2>
+            <p className="mt-3 leading-relaxed text-muted">
+              Add a customer, then save a draft. Bank transactions are not in this build, so this page does not show cash received.
+            </p>
+          </>
+        ) : null}
+        {invoices && invoices.length > 0 ? (
+          <>
+            {issued.length === 0 ? <h2 className="text-2xl">Drafts only</h2> : <h2 className="text-2xl">{formatMoney(outstanding, workspace.base_currency)} outstanding</h2>}
+            <p className="mt-3 text-sm text-muted">
+              {issued.length === 0
+                ? "Nothing has been issued, so there is no receivable yet."
+                : `Sum of issued ${workspace.base_currency} invoices on this page.${more ? " Older invoices are not included." : ""} Payments are not recorded yet, so credits are the only reductions.`}
+            </p>
+            <ul className="mt-4 grid gap-2 text-sm">
+              {issued.slice(0, 5).map((invoice) => (
+                <li key={invoice.id} className="flex justify-between gap-4">
+                  <Link to={`/app/invoices/${invoice.id}`} className="underline">{invoice.number}</Link>
+                  <span>{formatMoney(invoice.outstanding_minor, invoice.currency)}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
         <p className="mt-4 text-sm text-muted">Automatic match posting is {workspace.auto_confirm_strict ? "on" : "off"}.</p>
       </section>
     </main>

@@ -4,7 +4,7 @@ Recon is a financial record-keeping and reconciliation product for freelancers, 
 
 Recon does not hold customer funds, move money, or collect card numbers.
 
-**Status: Phase 1 (foundation) is implemented and waiting for approval.** Phase 2 has not started. The design documents below are still the source of truth for money, duplicates, and matching.
+**Status: Phase 2 (customers and invoices) is implemented and waiting for approval.** Imports, matching, and payment allocations have not started. The design documents below are still the source of truth for money, duplicates, and matching.
 
 ## Start here
 
