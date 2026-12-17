@@ -28,7 +28,26 @@ go.work.sum
 
 # env file
 .env
+.env.*
+!.env.example
+
+# Node and frontend
+node_modules/
+dist/
+.vite/
+
+# Python
+__pycache__/
+.venv/
+*.pyc
+.pytest_cache/
+
+# Local data
+uploads/
+tmp/
+bin/
 
 # Editor/IDE
-# .idea/
-# .vscode/
+.idea/
+.vscode/
+.DS_Store

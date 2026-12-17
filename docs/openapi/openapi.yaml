@@ -1,0 +1,926 @@
+openapi: 3.1.0
+info:
+  title: Recon API
+  version: 0.1.0
+  summary: MVP contract for the Recon financial reconciliation API.
+  description: >
+    Design contract from Phase 0. No server implements this document yet.
+    Amounts are integers in minor units. The browser sends a Supabase access
+    token or, in local and CI environments only, an HMAC development token.
+    Cross-workspace identifiers return 404.
+servers:
+  - url: http://localhost:8080
+    description: Local API
+tags:
+  - name: system
+  - name: workspaces
+  - name: customers
+  - name: invoices
+  - name: imports
+  - name: reconciliation
+  - name: reports
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      tags: [system]
+      security: []
+      summary: Process is running
+      operationId: getHealth
+      responses:
+        "200":
+          description: Process is up
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /ready:
+    get:
+      tags: [system]
+      security: []
+      summary: Database is reachable
+      operationId: getReady
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          description: Database ping failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/workspaces:
+    get:
+      tags: [workspaces]
+      summary: List workspaces for the signed-in user
+      operationId: listWorkspaces
+      responses:
+        "200":
+          description: Memberships
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [workspaces]
+      summary: Create a workspace
+      operationId: createWorkspace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkspaceCreate"
+      responses:
+        "201":
+          description: Created. The caller is the owner.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Workspace"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /v1/workspaces/{workspace_id}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      tags: [workspaces]
+      summary: Get a workspace
+      operationId: getWorkspace
+      responses:
+        "200":
+          description: Workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Workspace"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [workspaces]
+      summary: Update workspace settings
+      operationId: updateWorkspace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkspacePatch"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Workspace"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/workspaces/{workspace_id}/customers:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      tags: [customers]
+      summary: List customers
+      operationId: listCustomers
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Customers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerList"
+    post:
+      tags: [customers]
+      summary: Create a customer
+      operationId: createCustomer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomerCreate"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Customer"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /v1/workspaces/{workspace_id}/invoices:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    post:
+      tags: [invoices]
+      summary: Create a draft invoice
+      operationId: createInvoice
+      description: >
+        The server computes subtotal, tax, and total from the lines.
+        A client-supplied total is ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceCreate"
+      responses:
+        "201":
+          description: Draft
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /v1/workspaces/{workspace_id}/invoices/{invoice_id}/issue:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - $ref: "#/components/parameters/InvoiceId"
+    post:
+      tags: [invoices]
+      summary: Issue an invoice and post the receivable
+      operationId: issueInvoice
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Issued invoice. A retry with the same key returns the same body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/public/invoices/{token}:
+    get:
+      tags: [invoices]
+      security: []
+      summary: Customer view of one invoice
+      operationId: getPublicInvoice
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 32
+      responses:
+        "200":
+          description: A single invoice safe for the recipient
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicInvoice"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/workspaces/{workspace_id}/imports:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    post:
+      tags: [imports]
+      summary: Upload a CSV or XLSX statement
+      operationId: createImport
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, source_account_id]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                source_account_id:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Batch stored. Transactions are not posted yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportBatch"
+        "409":
+          description: Definitive duplicate of a file already imported for this source account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /v1/workspaces/{workspace_id}/imports/{import_id}/mapping:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - $ref: "#/components/parameters/ImportId"
+    post:
+      tags: [imports]
+      summary: Apply an explicit column mapping and build a preview
+      operationId: mapImport
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportMapping"
+      responses:
+        "200":
+          description: Preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportPreview"
+        "422":
+          description: Date format or sign convention missing or ambiguous
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/workspaces/{workspace_id}/imports/{import_id}/confirm:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - $ref: "#/components/parameters/ImportId"
+    post:
+      tags: [imports]
+      summary: Enqueue posting of accepted rows
+      operationId: confirmImport
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: Job enqueued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportBatch"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/workspaces/{workspace_id}/reconciliation/suggestions:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      tags: [reconciliation]
+      summary: List match suggestions
+      operationId: listSuggestions
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - name: action
+          in: query
+          schema:
+            $ref: "#/components/schemas/MatchAction"
+      responses:
+        "200":
+          description: Suggestions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuggestionList"
+  /v1/workspaces/{workspace_id}/reconciliation/suggestions/{suggestion_id}/confirm:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - name: suggestion_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [reconciliation]
+      summary: Confirm allocations for a suggestion
+      operationId: confirmSuggestion
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AllocationRequest"
+      responses:
+        "200":
+          description: Committed allocations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AllocationResult"
+        "409":
+          description: Balances changed, or the idempotency key was reused with a different body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /v1/workspaces/{workspace_id}/reports/overview:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      tags: [reports]
+      summary: Dashboard totals for one currency
+      operationId: getOverview
+      parameters:
+        - name: currency
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 3
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Totals
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Overview"
+        "422":
+          $ref: "#/components/responses/Invalid"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    WorkspaceId:
+      name: workspace_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    InvoiceId:
+      name: invoice_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ImportId:
+      name: import_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+  responses:
+    Unauthorized:
+      description: Missing or invalid token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Forbidden:
+      description: The member's role cannot perform this action
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    NotFound:
+      description: No such record in the caller's workspace, or the public token is inactive
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Invalid:
+      description: The body failed validation
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Conflict:
+      description: Idempotency or state conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            request_id:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+    Page:
+      type: object
+      required: [next_cursor, has_more]
+      properties:
+        next_cursor:
+          type: [string, "null"]
+        has_more:
+          type: boolean
+    WorkspaceCreate:
+      type: object
+      required: [name, business_type, timezone]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        business_type:
+          type: string
+          enum: [freelancer, agency, startup, other]
+        timezone:
+          type: string
+          examples: ["Asia/Kolkata"]
+        base_currency:
+          type: string
+          const: INR
+          default: INR
+        fy_start_month:
+          type: integer
+          minimum: 1
+          maximum: 12
+          default: 4
+    WorkspacePatch:
+      type: object
+      properties:
+        name:
+          type: string
+        timezone:
+          type: string
+        gstin:
+          type: [string, "null"]
+        invoice_prefix:
+          type: string
+        payment_instructions:
+          type: string
+        auto_confirm_strict:
+          type: boolean
+        file_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+    Workspace:
+      type: object
+      required: [id, name, base_currency, data_origin, auto_confirm_strict]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        business_type:
+          type: string
+        base_currency:
+          type: string
+        timezone:
+          type: string
+        fy_start_month:
+          type: integer
+        auto_confirm_strict:
+          type: boolean
+        data_origin:
+          type: string
+          enum: [user, demo]
+        is_demo:
+          type: boolean
+    WorkspaceList:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Workspace"
+        page:
+          $ref: "#/components/schemas/Page"
+    CustomerCreate:
+      type: object
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+        email:
+          type: [string, "null"]
+        currency:
+          type: string
+          default: INR
+        payment_terms_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+    Customer:
+      type: object
+      required: [id, display_name, currency]
+      properties:
+        id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        email:
+          type: [string, "null"]
+        currency:
+          type: string
+        outstanding_minor:
+          type: integer
+          description: Sum of open invoice outstanding balances in the customer's currency. Server-computed.
+    CustomerList:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Customer"
+        page:
+          $ref: "#/components/schemas/Page"
+    InvoiceLineCreate:
+      type: object
+      required: [description, quantity_micros, unit_amount_minor]
+      properties:
+        description:
+          type: string
+        quantity_micros:
+          type: integer
+          minimum: 1
+        unit_amount_minor:
+          type: integer
+        discount_minor:
+          type: integer
+          minimum: 0
+        tax_rate_bps:
+          type: integer
+          minimum: 0
+          maximum: 10000
+    InvoiceCreate:
+      type: object
+      required: [customer_id, currency, lines]
+      properties:
+        customer_id:
+          type: string
+          format: uuid
+        currency:
+          type: string
+          const: INR
+        issue_date:
+          type: string
+          format: date
+        due_date:
+          type: string
+          format: date
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/InvoiceLineCreate"
+    Invoice:
+      type: object
+      required: [id, status, currency, total_minor, outstanding_minor, data_origin]
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: [string, "null"]
+        status:
+          type: string
+          enum: [draft, issued, cancelled]
+        derived_state:
+          type: string
+          enum: [draft, unpaid, partially_paid, paid, overdue, cancelled]
+        currency:
+          type: string
+        subtotal_minor:
+          type: integer
+        discount_minor:
+          type: integer
+        tax_minor:
+          type: integer
+        total_minor:
+          type: integer
+        allocated_minor:
+          type: integer
+        credited_minor:
+          type: integer
+        outstanding_minor:
+          type: integer
+        data_origin:
+          type: string
+          enum: [user, demo]
+    PublicInvoice:
+      type: object
+      required: [number, currency, total_minor, outstanding_minor, status]
+      properties:
+        business_name:
+          type: string
+        number:
+          type: string
+        status:
+          type: string
+        currency:
+          type: string
+        total_minor:
+          type: integer
+        outstanding_minor:
+          type: integer
+        due_date:
+          type: string
+          format: date
+        payment_instructions:
+          type: string
+    ImportMapping:
+      type: object
+      required: [date_column, date_format, description_column, amount_mode]
+      properties:
+        date_column:
+          type: string
+        date_format:
+          type: string
+          enum: ["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY"]
+        value_date_column:
+          type: [string, "null"]
+        description_column:
+          type: string
+        reference_column:
+          type: [string, "null"]
+        amount_mode:
+          type: string
+          enum: [split_columns, signed_amount, indicator]
+        debit_column:
+          type: [string, "null"]
+        credit_column:
+          type: [string, "null"]
+        amount_column:
+          type: [string, "null"]
+        sign_convention:
+          type: [string, "null"]
+          enum: [negative_is_debit, negative_is_credit, null]
+        currency:
+          type: string
+          const: INR
+    ImportBatch:
+      type: object
+      required: [id, status, content_sha256]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [uploaded, mapped, previewed, confirmed, processing, completed, failed, cancelled]
+        content_sha256:
+          type: string
+        imported_count:
+          type: integer
+        skipped_count:
+          type: integer
+        needs_review_count:
+          type: integer
+        rejected_count:
+          type: integer
+    ImportPreview:
+      type: object
+      required: [batch, rows]
+      properties:
+        batch:
+          $ref: "#/components/schemas/ImportBatch"
+        rows:
+          type: array
+          items:
+            type: object
+            required: [row_number, status, duplicate_class]
+            properties:
+              row_number:
+                type: integer
+              status:
+                type: string
+              duplicate_class:
+                type: string
+                enum: [none, definitive, possible]
+              errors:
+                type: array
+                items:
+                  type: string
+              parsed:
+                type: object
+                additionalProperties: true
+    MatchAction:
+      type: string
+      enum: [ready_to_confirm, review, no_match]
+    Suggestion:
+      type: object
+      required: [id, transaction_id, algorithm, score, action, candidates]
+      properties:
+        id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        algorithm:
+          type: string
+          const: match-v1
+        score:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          description: Heuristic rank. Not a probability.
+        action:
+          $ref: "#/components/schemas/MatchAction"
+        signals:
+          type: array
+          items:
+            type: string
+        conflicts:
+          type: array
+          items:
+            type: string
+        candidates:
+          type: array
+          items:
+            type: object
+            required: [invoice_id, score, proposed_amount_minor]
+            properties:
+              invoice_id:
+                type: string
+                format: uuid
+              score:
+                type: integer
+              proposed_amount_minor:
+                type: integer
+    SuggestionList:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Suggestion"
+        page:
+          $ref: "#/components/schemas/Page"
+    AllocationRequest:
+      type: object
+      required: [allocations]
+      properties:
+        allocations:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            type: object
+            required: [invoice_id, amount_minor]
+            properties:
+              invoice_id:
+                type: string
+                format: uuid
+              amount_minor:
+                type: integer
+                minimum: 1
+    AllocationResult:
+      type: object
+      required: [allocation_ids, currency]
+      properties:
+        allocation_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        currency:
+          type: string
+        transaction_unallocated_minor:
+          type: integer
+    Overview:
+      type: object
+      required:
+        - currency
+        - from
+        - to
+        - data_origin
+        - invoiced_minor
+        - cash_in_minor
+        - cash_out_minor
+        - outstanding_minor
+        - overdue_minor
+        - unallocated_minor
+        - reconciliation_rate_bps
+      properties:
+        currency:
+          type: string
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        data_origin:
+          type: string
+          enum: [user, demo]
+        invoiced_minor:
+          type: integer
+        cash_in_minor:
+          type: integer
+        cash_out_minor:
+          type: integer
+        outstanding_minor:
+          type: integer
+        overdue_minor:
+          type: integer
+        unallocated_minor:
+          type: integer
+        reconciliation_rate_bps:
+          type: integer
+          description: Allocated credits over imported credits, in basis points. Zero when cash-in is zero.
