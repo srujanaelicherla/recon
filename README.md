@@ -4,7 +4,7 @@ Recon is a financial record-keeping and reconciliation product for freelancers, 
 
 Recon does not hold customer funds, move money, or collect card numbers.
 
-**Status: Phase 0 (design).** No application code is implemented yet. Phase 1 starts only after this design is approved.
+**Status: Phase 1 (foundation) is implemented and waiting for approval.** Phase 2 has not started. The design documents below are still the source of truth for money, duplicates, and matching.
 
 ## Start here
 
@@ -40,4 +40,36 @@ infrastructure    Docker Compose
 docs              Design, ADRs, runbooks
 ```
 
-Domain logic will live in `internal/` and will not import HTTP handlers or React components. One Go module will cover `apps/api`, `apps/worker`, and `internal/`.
+Domain logic lives in `internal/` and does not import HTTP handlers or React components. One Go module covers `apps/api`, `apps/worker`, and `internal/`.
+
+## Run locally
+
+Requires Go 1.27, Node 20, and PostgreSQL. Docker Compose is the intended stack. On this machine the Docker daemon was not accepting connections (`unix:///Users/srujanaelicherla/.docker/run/docker.sock`), so the same binaries were also run against a local PostgreSQL 14 database named `recon`.
+
+```bash
+cp .env.example .env
+cp apps/web/.env.example apps/web/.env
+docker compose -f infrastructure/docker-compose.yml up --build
+```
+
+API: `http://localhost:8080`. Postgres from Compose is published on host port **5433**. In another terminal:
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+Frontend: `http://localhost:5173`. Local auth is `AUTH_MODE=hmac`. That mode refuses to boot when `APP_ENV=production`.
+
+Tests:
+
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+TEST_DATABASE_ADMIN_URL='postgres://localhost:5432/postgres?sslmode=disable' make test
+cd apps/web && npm run lint && npm run typecheck && npm test && npm run build
+```
+
+`TEST_DATABASE_ADMIN_URL` must be a superuser URL. The test creates and drops a database named `recon_phase1`.
+
+Supabase is not configured. Leave `SUPABASE_JWKS_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY` empty until you create a project. Do not put the service-role key in any `VITE_` variable or in the API process.

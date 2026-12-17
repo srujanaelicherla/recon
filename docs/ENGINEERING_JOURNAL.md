@@ -17,3 +17,12 @@ Observations from this workspace only. No product bugs yet, because no product c
 ## Design choices recorded the same day
 
 See `docs/adr`. The choices that will be most expensive to reverse are integer money, the duplicate-fingerprint rules, row-lock allocation, and keeping the browser off the financial tables.
+
+## 2026-12-17 — Phase 1 foundation
+
+- Go 1.27.5 is installed at `/opt/homebrew/bin/go`. `gofmt -l .` printed nothing. `go vet ./...` and `go test -race -count=1 -timeout 180s ./...` exited 0 against local PostgreSQL 14, using `TEST_DATABASE_ADMIN_URL=postgres://srujanaelicherla@localhost:5432/postgres?sslmode=disable`. Packages: `internal/api`, `internal/auth`, `internal/integration` (`TestPhase1` with both subtests), `internal/platform/config`, `internal/workspaces`.
+- `psql` to the local socket needs to run outside the sandbox. Peer auth as `srujanaelicherla` works. The migrate command created `recon_app` and `recon_worker` and applied `001_foundation.sql` to a database named `recon`.
+- Frontend: `npm run typecheck`, `npm run lint`, `npm test` (2 tests), and `npm run build` all exited 0 in `apps/web`. Vitest 3.2.7 is a devDependency. `npm audit` reports critical advisories in `tinypool` / `vitest` below 4.1.11. Those packages are not in the production bundle.
+- Browser check against the running API: signup for `phase1.browser@example.com` returned 201, workspace create returned 201, settings PATCH returned 200, logout returned 200, and `/app` then redirected to `/login`. Defaults shown were owner, INR, Asia/Kolkata, financial year month 4, and automatic match posting off.
+- `docker info --format '{{.ServerVersion}}'` failed: `Cannot connect to the Docker daemon at unix:///Users/srujanaelicherla/.docker/run/docker.sock`. `open -a Docker` did not bring the engine up during this session. Compose was not executed.
+- No `.env` file was created. No Supabase project was created. No cloud resource was provisioned. Phase 0 documents were kept.

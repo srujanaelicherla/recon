@@ -35,6 +35,7 @@ go.work.sum
 node_modules/
 dist/
 .vite/
+*.tsbuildinfo
 
 # Python
 __pycache__/

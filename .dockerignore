@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+!.env.example
+apps/web/node_modules
+apps/web/dist
+tmp
+uploads
+bin
+coverage
+*.out

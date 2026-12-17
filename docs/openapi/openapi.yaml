@@ -4,7 +4,9 @@ info:
   version: 0.1.0
   summary: MVP contract for the Recon financial reconciliation API.
   description: >
-    Design contract from Phase 0. No server implements this document yet.
+    Phase 0 target contract for the full product. Phase 1 implements health,
+    HMAC or Supabase authentication, workspaces, membership, and the ping job.
+    Invoice, import, reconciliation, and report paths are not implemented.
     Amounts are integers in minor units. The browser sends a Supabase access
     token or, in local and CI environments only, an HMAC development token.
     Cross-workspace identifiers return 404.
