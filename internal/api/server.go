@@ -46,6 +46,7 @@ type Server struct {
 	AuthMode   string
 	CORSOrigin string
 	Limiter    *limit.Limiter
+	Jobs       *jobs.Worker
 }
 
 func (s *Server) Handler() http.Handler {

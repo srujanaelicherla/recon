@@ -1,50 +1,31 @@
 # Recon
 
-Recon is a financial record-keeping and reconciliation product for freelancers, small businesses, agencies, and accountants. It records invoices and imported bank transactions, suggests matches, and posts allocations the user confirms.
+Recon keeps the books for a freelancer or a small business. You issue invoices, import a bank file, and confirm which payment belongs to which invoice. The dashboard then shows what was billed, what came in, what is still outstanding, and what has not been matched.
 
-Recon does not hold customer funds, move money, or collect card numbers.
+Recon records money. It does not hold funds, move money, or collect card numbers.
 
-**Status: Phases 8–12 are implemented and waiting for approval.** Assignment holds tied payments for review, the synthetic benchmark is recorded in [BENCHMARKS.md](BENCHMARKS.md), and the assistant reads stored figures without calling a model. The design documents below are still the source of truth for money, duplicates, and matching.
+## What you can do
 
-## Start here
+1. Create a workspace and add customers.
+2. Issue an invoice. Amounts are stored as integer minor units (paise for INR).
+3. Import a bank CSV or XLSX and map the columns yourself.
+4. Review match suggestions. A strict match can be confirmed. A tie or a conflict waits for you.
+5. Confirm an allocation. That post is append-only.
+6. Export a reconciliation report, or ask a question that is answered from the stored figures.
 
-| Document | What it decides |
-| --- | --- |
-| [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md) | Users, MVP scope, acceptance criteria |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, runtime, deployment shape |
-| [DATABASE_DESIGN.md](DATABASE_DESIGN.md) | Tables, keys, isolation |
-| [FINANCIAL_INVARIANTS.md](FINANCIAL_INVARIANTS.md) | Money, ledger, concurrency |
-| [MATCHING_ENGINE.md](MATCHING_ENGINE.md) | How payments are matched to invoices |
-| [API_REFERENCE.md](API_REFERENCE.md) | HTTP conventions and worked examples |
-| [docs/openapi/openapi.yaml](docs/openapi/openapi.yaml) | OpenAPI 3.1 contract for the MVP |
-| [SECURITY.md](SECURITY.md) | Threat model and residual risks |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | Proposed low-cost hosting, not provisioned |
-| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | Phase log, gaps, interview notes |
-| [docs/adr](docs/adr) | Architecture decision records |
-| [docs/ENGINEERING_JOURNAL.md](docs/ENGINEERING_JOURNAL.md) | What was actually observed |
+A repeated or overlapping statement is detected and is not counted twice. The assistant reads those stored figures. It does not call a model, and it cannot post, confirm, or delete anything.
 
-## Product in one paragraph
+## Status
 
-A business creates a workspace, adds customers and invoices, and imports a bank CSV through an explicit column mapping. Recon fingerprints rows so a repeated or overlapping statement cannot silently inflate totals. A deterministic matcher explains why a payment might belong to an invoice. The user confirms or rejects that suggestion. Confirmation posts an append-only allocation. The dashboard then separates invoiced amounts, cash received, outstanding receivables, and unallocated payments.
+Phases 1–7 are on `main`: accounts, workspaces, invoices, imports, matching, allocations, and reports.
 
-## Repository layout (planned)
+Phases 8–12 are implemented in this working tree and are not committed yet. They add tie handling, a synthetic benchmark, the read-only assistant, stored reminders, and API keys with webhooks. The benchmark is six constructed payments, recorded in [BENCHMARKS.md](BENCHMARKS.md). It is not a measure of real bank statements.
 
-```
-apps/api          HTTP API
-apps/web          React, TypeScript, Vite
-apps/worker       Background jobs
-apps/ai-service   Optional later document and assistant service
-internal/*        Domain packages shared by api and worker
-migrations        Versioned SQL
-infrastructure    Docker Compose
-docs              Design, ADRs, runbooks
-```
+No host is deployed. [DEPLOYMENT.md](DEPLOYMENT.md) is the hosting proposal. Production refuses the local sign-in mode.
 
-Domain logic lives in `internal/` and does not import HTTP handlers or React components. One Go module covers `apps/api`, `apps/worker`, and `internal/`.
+## Run it
 
-## Run locally
-
-Requires Go 1.27, Node 20, and PostgreSQL. Docker Compose is the intended stack. On this machine the Docker daemon was not accepting connections (`unix:///Users/srujanaelicherla/.docker/run/docker.sock`), so the same binaries were also run against a local PostgreSQL 14 database named `recon`.
+You need Go 1.27, Node 20, and PostgreSQL. Docker Compose is the usual way to start.
 
 ```bash
 cp .env.example .env
@@ -52,7 +33,7 @@ cp apps/web/.env.example apps/web/.env
 docker compose -f infrastructure/docker-compose.yml up --build
 ```
 
-API: `http://localhost:8080`. Postgres from Compose is published on host port **5433**. In another terminal:
+The API listens on [http://localhost:8080](http://localhost:8080). Compose publishes Postgres on port **5433**.
 
 ```bash
 cd apps/web
@@ -60,16 +41,59 @@ npm install
 npm run dev
 ```
 
-Frontend: `http://localhost:5173`. Local auth is `AUTH_MODE=hmac`. That mode refuses to boot when `APP_ENV=production`.
+The app is at [http://localhost:5173](http://localhost:5173). Sign-in uses `AUTH_MODE=hmac`, which is for development, tests, and CI. The API will not boot with that mode when `APP_ENV=production`.
 
-Tests:
+Without Docker, create a local database named `recon` and point the URLs in `.env.example` at port 5432. Apply migrations with `go run ./apps/api/cmd/migrate`, then start `go run ./apps/api/cmd/api` and `go run ./apps/worker/cmd/worker`.
+
+### Tests
 
 ```bash
-export PATH="/opt/homebrew/bin:$PATH"
-TEST_DATABASE_ADMIN_URL='postgres://localhost:5432/postgres?sslmode=disable' make test
-cd apps/web && npm run lint && npm run typecheck && npm test && npm run build
+make test
+make web
 ```
 
-`TEST_DATABASE_ADMIN_URL` must be a superuser URL. The test creates and drops a database named `recon_phase1`.
+`make test` needs a superuser URL in `TEST_DATABASE_ADMIN_URL`. It creates and drops a database named `recon_phase1`. The default is `postgres://localhost:5432/postgres?sslmode=disable`.
 
-Supabase is not configured. Leave `SUPABASE_JWKS_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY` empty until you create a project. Do not put the service-role key in any `VITE_` variable or in the API process.
+## Sign-in
+
+Local development signs people in with the API itself. Password reset and Google sign-in need a Supabase project, which is not configured.
+
+Leave `SUPABASE_JWKS_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY` empty until that project exists. Do not put a Supabase service-role key in a `VITE_` variable or in the API process.
+
+## Repository
+
+```
+apps/api          HTTP API
+apps/web          React, TypeScript, Vite
+apps/worker       Background jobs
+internal/         Domain packages shared by the API and the worker
+migrations/       Versioned SQL
+infrastructure/   Docker Compose
+docs/             Decisions, journal, OpenAPI
+```
+
+Domain code lives in `internal/` and does not import HTTP handlers or React. One Go module covers `apps/api`, `apps/worker`, and `internal/`.
+
+## Read next
+
+**Product and money**
+
+| | |
+| --- | --- |
+| [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md) | Who it is for, and what the first version includes |
+| [FINANCIAL_INVARIANTS.md](FINANCIAL_INVARIANTS.md) | Integer money, the ledger, and concurrency |
+| [MATCHING_ENGINE.md](MATCHING_ENGINE.md) | How a payment is suggested for an invoice |
+| [DATABASE_DESIGN.md](DATABASE_DESIGN.md) | Tables, keys, and tenant isolation |
+
+**Build and operate**
+
+| | |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Modules and how the processes fit together |
+| [API_REFERENCE.md](API_REFERENCE.md) | HTTP conventions and examples |
+| [docs/openapi/openapi.yaml](docs/openapi/openapi.yaml) | OpenAPI contract |
+| [SECURITY.md](SECURITY.md) | Threat model and what is still open |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Proposed hosting. Nothing is provisioned |
+| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | Phase log and known gaps |
+| [docs/adr](docs/adr) | Architecture decisions |
+| [docs/ENGINEERING_JOURNAL.md](docs/ENGINEERING_JOURNAL.md) | What was actually run and observed |

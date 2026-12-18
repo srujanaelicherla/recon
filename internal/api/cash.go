@@ -112,6 +112,11 @@ func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if s.Jobs != nil {
+		if _, err := s.Jobs.ProcessOne(r.Context()); err != nil && s.Log != nil {
+			s.Log.Error("import job", "err", err.Error())
+		}
+	}
 	batch, err := s.Imports.Get(r.Context(), user.ID, ws.ID, batchID)
 	if err != nil {
 		httpx.WriteError(w, r, err)

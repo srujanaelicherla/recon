@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/srujanaelicherla/recon/internal/db"
 	"github.com/srujanaelicherla/recon/internal/demo"
 	"github.com/srujanaelicherla/recon/internal/imports"
+	"github.com/srujanaelicherla/recon/internal/jobs"
 	"github.com/srujanaelicherla/recon/internal/matching"
 	"github.com/srujanaelicherla/recon/internal/notify"
 	"github.com/srujanaelicherla/recon/internal/platform/config"
@@ -86,9 +88,14 @@ func run(log *slog.Logger) error {
 		AuthMode:   cfg.AuthMode,
 		CORSOrigin: cfg.CORSOrigin,
 		Limiter:    &limit.Limiter{Limit: 20, Window: time.Minute},
+		Jobs:       embeddedWorker(ctx, log, cfg),
+	}
+	addr := cfg.HTTPAddr
+	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
+		addr = ":" + port
 	}
 	httpServer := &http.Server{
-		Addr:              cfg.HTTPAddr,
+		Addr:              addr,
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -96,11 +103,45 @@ func run(log *slog.Logger) error {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
-	log.Info("api listening", "addr", cfg.HTTPAddr, "auth_mode", cfg.AuthMode, "app_env", cfg.AppEnv)
+	log.Info("api listening", "addr", addr, "auth_mode", cfg.AuthMode, "app_env", cfg.AppEnv)
 	err = httpx.Run(ctx, httpServer, cfg.ShutdownTimeout)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	log.Info("api shut down")
 	return nil
+}
+
+// embeddedWorker runs queued import jobs inside the API process when a paused
+// host cannot keep a second process awake. Local and CI leave this unset and
+// keep the separate worker.
+func embeddedWorker(ctx context.Context, log *slog.Logger, cfg config.Config) *jobs.Worker {
+	if os.Getenv("DRAIN_JOBS") != "1" || cfg.WorkerDatabaseURL == "" {
+		return nil
+	}
+	if err := cfg.ValidateWorker(); err != nil {
+		log.Error("embedded worker disabled", "err", err.Error())
+		return nil
+	}
+	pool, err := db.Connect(ctx, cfg.WorkerDatabaseURL)
+	if err != nil {
+		log.Error("embedded worker disabled", "err", err.Error())
+		return nil
+	}
+	workerID, err := jobs.NewWorkerID()
+	if err != nil {
+		pool.Close()
+		log.Error("embedded worker disabled", "err", err.Error())
+		return nil
+	}
+	log.Info("embedded worker ready", "worker", workerID)
+	return &jobs.Worker{
+		Store: &jobs.Store{Pool: pool},
+		ID:    workerID,
+		Log:   log,
+		Handlers: map[string]jobs.Handler{
+			jobs.KindPing:   jobs.Ping,
+			jobs.KindImport: (&imports.Service{Pool: pool}).Job,
+		},
+	}
 }
