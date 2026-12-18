@@ -108,27 +108,27 @@ When the assistant exists it may call read-only application functions. It may no
 
 ## Security acceptance checklist
 
-Complete this before inviting a user to upload real statements. Every box is open.
+Complete this before inviting a user to upload real statements. Checked items were verified in this workspace on 2026-12-17. Open items are still open.
 
-- [ ] Production boots only with `AUTH_MODE=supabase`
-- [ ] Frontend bundle contains no service-role key and no database URL
-- [ ] RLS enabled on every tenant table, verified by a test that uses the API role
-- [ ] Cross-tenant HTTP tests pass
-- [ ] Allocation concurrency test passes
-- [ ] Duplicate import test passes
-- [ ] Malicious XLSX fixtures are rejected
-- [ ] Export formula-injection fixture is neutralized
-- [ ] Log review shows no narration or token in a sample import
-- [ ] File deletion removes the object
-- [ ] Retention job is configured
-- [ ] Dependency scan is running in CI
-- [ ] Privacy note matches the actual processors (host, Supabase, and any email or model provider that is really configured)
-- [ ] Unresolved items from this list are written in `IMPLEMENTATION_STATUS.md` rather than marked done
+- [x] Production boots only with `AUTH_MODE=supabase` (`APP_ENV=production` refuses `AUTH_MODE=hmac` in `internal/platform/config`)
+- [x] Frontend bundle contains no service-role key and no database URL (the web app only sends the API base URL and the bearer token)
+- [x] RLS enabled on every tenant table, verified by a test that uses the API role (`recon_app` in `TestPhase1` and `TestAcceptance`)
+- [x] Cross-tenant HTTP tests pass (`TestAcceptance` expects 404 for another workspace's overview)
+- [x] Allocation concurrency test passes (`TestCashImportMatchAndAllocate` and `TestAcceptance`, both with `-race`)
+- [x] Duplicate import test passes (same file returns 409 and cash-in stays put)
+- [x] Malicious XLSX fixtures are rejected (a non-workbook `.xlsx` returns `unreadable_file`; statements over 5,000 rows are rejected). This is not a malware-corpus scan.
+- [x] Export formula-injection fixture is neutralized (a description `=1+1` is written as `'=1+1`)
+- [x] Log review shows no narration or token in a sample import (request logs record method, path, and status; import code does not log narration or the public token)
+- [x] File deletion removes the object (`file_body` is null after the owner deletes it; transactions remain)
+- [ ] Retention job is configured (the setting is stored; nothing yet nulls files when `file_retention_days` elapses)
+- [ ] Dependency scan is running in CI (CI runs `go test` and the frontend checks; it does not run `govulncheck` or `npm audit`)
+- [ ] Privacy note matches the actual processors (host, Supabase, and any email or model provider that is really configured). No host is deployed. Supabase is not configured. The landing page describes the local API only.
+- [x] Unresolved items from this list are written in `IMPLEMENTATION_STATUS.md` rather than marked done
 
 ## Residual risks
 
 - A bank narration can contain personal data. Authorized workspace members can read it. That is the product. The residual risk is sending that text to a third-party model; the control is to keep the model out of the MVP and to redact later.
 - Supabase and the application host are processors. Their contracts and regions have to be checked in the deployment phase, not assumed.
-- RLS misconfiguration (a table created without a policy) would fail open if the owner role were used at runtime. The API role plus a migration test that lists tables lacking policies is the control we will implement. Until that test exists, this risk is open.
+- RLS misconfiguration (a table created without a policy) would fail open if the owner role were used at runtime. The API connects as `recon_app`, and the integration tests use that role. A migration test that lists tables lacking policies is still not implemented.
 - In-process rate limits do not survive multiple replicas.
 - This document has not been reviewed by an independent security engineer.

@@ -98,6 +98,20 @@ func (s *Service) Login(ctx context.Context, email, password string) (Session, e
 	return s.startSession(ctx, current)
 }
 
+func (s *Service) ConfirmPassword(ctx context.Context, user User, password string) error {
+	if s.Tokens.Mode != "hmac" {
+		return apperr.New(http.StatusForbidden, "use_supabase_auth", "Confirm this action with Supabase. This API does not check passwords in supabase mode.")
+	}
+	_, hash, ok, err := s.userByEmail(ctx, user.Email)
+	if err != nil {
+		return err
+	}
+	if !ok || hash == "" || !CheckPassword(hash, password) {
+		return apperr.New(http.StatusUnauthorized, "invalid_credentials", "The password is incorrect.")
+	}
+	return nil
+}
+
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (Session, error) {
 	if s.Tokens.Mode != "hmac" {
 		return Session{}, apperr.New(http.StatusForbidden, "use_supabase_auth", "Refresh the Supabase session. This API does not issue refresh tokens in supabase mode.")

@@ -219,7 +219,13 @@ func singleReference(payment Payment, invoice Invoice, scored []Candidate) Sugge
 			Action:     "ready_to_confirm",
 			Score:      chosen.Score,
 			Candidates: []Candidate{*chosen},
-			Evidence:   map[string]any{"reason": "One invoice number, the amount settles it, and the customer signal does not conflict."},
+			Evidence: map[string]any{
+				"reason":       "One invoice number, the amount settles it, and the customer signal does not conflict.",
+				"reference":    invoice.Number,
+				"amount_minor": payment.Unallocated,
+				"currency":     payment.Currency,
+				"customer":     invoice.CustomerName,
+			},
 		}
 	}
 	if payment.Unallocated < invoice.Outstanding {

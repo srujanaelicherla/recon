@@ -95,6 +95,46 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, requestID, name,
 	return created, err
 }
 
+func (s *Service) CreateDemo(ctx context.Context, userID uuid.UUID, requestID string) (Workspace, error) {
+	name, businessType, timezone, currency, fyStart, err := ValidateCreate("Demonstration books", "freelancer", "Asia/Kolkata", "INR", 4)
+	if err != nil {
+		return Workspace{}, err
+	}
+	workspaceID, err := id.New()
+	if err != nil {
+		return Workspace{}, err
+	}
+	var created Workspace
+	err = db.WithUser(ctx, s.Pool, userID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			INSERT INTO workspaces (
+				id, name, business_type, base_currency, timezone, fy_start_month, created_by, is_demo, data_origin
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'demo')
+			RETURNING id, name, business_type, base_currency, timezone, fy_start_month,
+				gstin, invoice_prefix, payment_instructions, auto_confirm_strict,
+				file_retention_days, is_demo, data_origin, created_at`,
+			workspaceID, name, businessType, currency, timezone, fyStart, userID,
+		).Scan(scanWorkspace(&created)...)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO workspace_members (workspace_id, user_id, role)
+			VALUES ($1, $2, 'owner')`, workspaceID, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE users SET active_workspace_id = $1 WHERE id = $2`, workspaceID, userID); err != nil {
+			return err
+		}
+		created.Role = RoleOwner
+		return insertAudit(ctx, tx, &workspaceID, userID, requestID, "workspace.demo_created", "workspace", &workspaceID, map[string]any{
+			"data_origin": "demo",
+		})
+	})
+	return created, err
+}
+
 func (s *Service) List(ctx context.Context, userID uuid.UUID) ([]Workspace, error) {
 	var out []Workspace
 	err := db.WithUser(ctx, s.Pool, userID, func(tx pgx.Tx) error {

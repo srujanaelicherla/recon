@@ -25,6 +25,7 @@ export function PublicInvoicePage() {
       {invoice ? (
         <>
           <p className="mt-8 text-sm text-muted">{invoice.business_name}</p>
+          {invoice.data_origin === "demo" ? <p className="mt-2 text-sm font-medium">Demonstration data</p> : null}
           <h1 className="mt-2 text-4xl">{invoice.number}</h1>
           <p className="mt-3 text-muted">Billed to {invoice.customer_name}</p>
           <p className="mt-6 text-3xl">{formatMoney(invoice.outstanding_minor, invoice.currency)} outstanding</p>

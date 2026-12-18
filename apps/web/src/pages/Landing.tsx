@@ -21,7 +21,7 @@ export function Landing() {
           <Link to="/login" className="btn btn-secondary">I already have an account</Link>
         </div>
         <p className="mt-6 max-w-2xl text-sm leading-relaxed text-muted">
-          This build creates your account and business workspace. Invoices, statement imports, and reconciliation are the next builds. Recon does not hold funds or take card payments.
+          Create a workspace, issue an invoice, import a bank file, and export a reconciliation report. After sign-in you can open a labeled demonstration workspace instead of using your own records. Recon does not hold funds or take card payments.
         </p>
         <section className="mt-16 grid gap-4 md:grid-cols-3">
           {[

@@ -4,10 +4,16 @@ info:
   version: 0.1.0
   summary: MVP contract for the Recon financial reconciliation API.
   description: >
-    Phase 0 target contract for the full product. Phase 2 implements health,
+    Phase 0 target contract for the full product. Phases 1–7 implement health,
     HMAC or Supabase authentication, workspaces, customers, invoice drafts,
-    issue, cancel, credit notes, and the public invoice link. Import,
-    reconciliation, allocation, and report paths are not implemented.
+    issue, cancel, credit notes, the public invoice link, statement import,
+    match suggestions, allocations, reversals, the overview report, CSV and XLSX
+    reconciliation export, a demonstration workspace, and owner deletion of
+    financial rows. Suggestion generation is
+    `POST /v1/workspaces/{workspace_id}/reconciliation/suggestions/generate`.
+    A demonstration workspace is `POST /v1/workspaces/demo`.
+    Export is `POST /v1/workspaces/{workspace_id}/reports/exports` with format csv or xlsx.
+    Deletion is `POST /v1/workspaces/{workspace_id}/data-deletion`.
     Amounts are integers in minor units. The browser sends a Supabase access
     token or, in local and CI environments only, an HMAC development token.
     Cross-workspace identifiers return 404.
@@ -354,6 +360,37 @@ paths:
                 $ref: "#/components/schemas/ImportBatch"
         "409":
           $ref: "#/components/responses/Conflict"
+  /v1/workspaces/{workspace_id}/reconciliation/suggestions/generate:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    post:
+      tags: [reconciliation]
+      summary: Build open suggestions for unmatched credits and reversal debits
+      description: Implemented path. The colon form suggestions:generate is not served.
+      operationId: generateSuggestions
+      responses:
+        "200":
+          description: Suggestions written for this call
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuggestionList"
+  /v1/workspaces/{workspace_id}/reconciliation/suggestions/{suggestion_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - name: suggestion_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [reconciliation]
+      summary: Reject a suggestion without posting
+      operationId: rejectSuggestion
+      responses:
+        "204":
+          description: Suggestion rejected
   /v1/workspaces/{workspace_id}/reconciliation/suggestions:
     parameters:
       - $ref: "#/components/parameters/WorkspaceId"

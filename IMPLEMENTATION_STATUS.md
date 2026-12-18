@@ -1,10 +1,248 @@
 # Implementation status
 
-Last updated: 2026-12-17. Phase 2 (customers and invoices) is implemented. Stop here until it is approved. Do not start imports.
+Last updated: 2026-12-17. Phases 6 and 7 are implemented. Stop here. Do not start phases 8–12.
+
+## Phases 6 and 7 — MVP screens, export, demo books, deletion
+
+Acceptance criteria 1–12 were executed. Export, a labeled demonstration workspace, onboarding that can skip to the overview, and owner deletion of financial rows are in place. Assignment search, benchmarks, an assistant, reminders, API keys, and the portfolio update are not.
+
+### What works
+
+- The overview accepts `from` and `to` as `YYYY-MM-DD` and defaults to the workspace currency. It returns invoiced, outstanding, overdue, cash in, unallocated, cash out, a reconciliation rate in basis points, five aging buckets, and `data_origin`. A different currency is 422.
+- `POST /v1/workspaces/{id}/reports/exports` with `{"format":"csv"}` or `xlsx` returns a reconciliation file to any member, including a viewer. Cells whose text starts with `=`, `+`, `-`, or `@` are prefixed with a quote.
+- `POST /v1/workspaces/demo` creates a separate workspace named Demonstration books. It contains one issued invoice of 17_700 paise (1.5 × ₹100.00 at 18%) and one matching credit. The API and the shell both say `data_origin: demo` / “Demonstration data”.
+- An owner deletes an uploaded file with `DELETE .../imports/{id}/file`. The bytes are cleared and the transactions remain. An accountant receives 403.
+- `POST .../data-deletion` asks for the account password, then removes that workspace’s financial rows and keeps the workspace, members, and settings. A wrong password is 401. A non-owner is 403.
+- The landing page describes the current product. Creating a workspace can be followed by the overview without an invoice. “Open demonstration books” is on that screen.
+- Statements longer than 5,000 rows, and an `.xlsx` that is not a workbook, are rejected.
+
+### Acceptance criteria, as executed
+
+`go test -race -count=1 -timeout 240s ./internal/...` exited 0. `TestAcceptance` checks each item below. `TestPhase1`, `TestCashImportMatchAndAllocate`, `TestExamples`, and `TestSafeCellNeutralizesFormulas` also ran in that command.
+
+1. Another user’s token receives 404 for this workspace’s overview.
+2. 1.5 × ₹100.00 at 18% issues at 17_700 paise.
+3. The same CSV a second time is 409 and cash-in stays 150_000 paise.
+4. A same-day ₹500.00 row with no reference is held as a possible duplicate. Cash-in becomes 151_000, not 201_000.
+5. A credit whose narration contains the invoice number and whose amount equals outstanding produces one `ready_to_confirm` suggestion. Evidence includes reference, amount, currency, and customer.
+6. Two ₹8,000.00 invoices and a narration `NEFT CREDIT` produce a review suggestion with two candidates and `preselected: false`.
+7. Replaying an allocation key returns the same allocation. Two concurrent allocations of the remaining outstanding produce one success.
+8. A ₹400.00 allocation leaves ₹600.00 outstanding. A ₹700.00 credit note is rejected.
+9. An accountant’s CSV export contains the invoice number and the neutralized formula. A viewer’s confirm is 403. The owner’s file delete nulls `file_body` and leaves the transactions.
+10. The March 2026 demo overview is 17_700 for invoiced, outstanding, cash in, and unallocated, with cash out 0 and reconciliation rate 0. April 2026 is 0.
+11. The demo workspace payload has `data_origin: demo` and `is_demo: true`. The shell shows “Demonstration data”.
+12. The commands in this section were run. Nothing in the table above is a claimed result from a test that was not executed.
+
+### Files created
+
+- `migrations/004_deletion.sql`
+- `internal/reports/export.go`, `internal/reports/export_test.go`, `internal/reports/service.go`
+- `internal/demo/seed.go`
+- `internal/workspaces/purge.go`
+- `internal/api/reports.go`
+- `internal/integration/acceptance_test.go`
+
+### Files modified
+
+- `internal/allocate/service.go`, `internal/matching/engine.go`, `internal/imports/parse.go`, `internal/auth/service.go`, `internal/billing/invoices.go`, `internal/billing/customers.go`
+- `internal/api/server.go`, `internal/api/cash.go`, `apps/api/cmd/api/main.go`
+- `internal/integration/phase1_test.go` (`schema_migrations` expects 4)
+- `apps/web/src/api.ts`, `apps/web/src/pages/WorkspaceApp.tsx`, `apps/web/src/pages/Imports.tsx`, `apps/web/src/pages/Landing.tsx`, `apps/web/src/pages/PublicInvoice.tsx`
+- `README.md`, `IMPLEMENTATION_STATUS.md`, `docs/ENGINEERING_JOURNAL.md`, `docs/openapi/openapi.yaml`, `SECURITY.md`
+
+### Decisions
+
+- Omitting `currency` uses the workspace currency. The documented 422 for a missing currency would break the existing overview screen.
+- Demonstration books are created at `POST /v1/workspaces/demo`, which does not need an existing workspace. The path in the route table that nests demo under a workspace id is not served.
+- Deletion runs in a `SECURITY DEFINER` function that suspends constraint triggers for that transaction only. The API role still does not have `DELETE` on the financial tables.
+- File retention is a stored setting. No job clears expired files yet.
+- Phases 8–12 stay unstarted. There is no measured matching accuracy to publish.
+
+### Tests actually run
+
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+gofmt -w internal apps
+TEST_DATABASE_ADMIN_URL='postgres://srujanaelicherla@localhost:5432/postgres?sslmode=disable' \
+  go test -race -count=1 -timeout 240s ./internal/...
+```
+
+Exit 0. `internal/integration` ok in 4.785s, including `TestPhase1`, `TestCashImportMatchAndAllocate`, and `TestAcceptance`. `internal/reports` ok in 4.427s.
+
+Frontend, from `apps/web`, exit 0: `npm run typecheck`, `npm run lint`, `npm test` (5 passed), `npm run build`.
+
+### How to run it
+
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+DATABASE_MIGRATE_URL='postgres://srujanaelicherla@localhost:5432/recon?sslmode=disable' \
+  RECON_APP_PASSWORD='recon-dev-app-password' \
+  RECON_WORKER_PASSWORD='recon-dev-worker-password' \
+  go run ./apps/api/cmd/migrate
+```
+
+Restart the API and worker after `004_deletion.sql`. No new external service. Supabase is still unconfigured. Docker is still down.
+
+### Outstanding
+
+- The retention job is not configured.
+- CI does not run a dependency scanner.
+- No production host is deployed, so the privacy note cannot yet name a processor.
+- The raw public invoice token from Phase 2 is still stored in the idempotency response.
+- `auto_confirm_strict` still defaults to off.
+
+### Suggested commit message
+
+```text
+Export reconciliation reports and add demonstration books.
+
+Show aging and cash on the overview, reject a repeated statement, and let an owner delete financial rows after confirming the password.
+```
+
+Nothing in Phases 1–7 has been committed.
+
+### What to understand from these phases
+
+- The reconciliation rate is allocated credits divided by imported credits, in basis points. It is a ratio of stored rows, not a model score.
+- A demonstration workspace is a different workspace. Its rows never enter another workspace’s totals, and the label travels on the payload.
+- Export prefixes formula-looking cells because a spreadsheet would otherwise execute them.
+- Deleting the uploaded file removes the bytes. Deleting workspace data removes the financial rows and leaves the workspace.
+- A viewer can export and cannot confirm.
+
+## Phases 3–5 — Imports, matching, and allocations
+
+CSV and XLSX imports, match-v1 suggestions, and locked allocations are implemented. Export, a demo workspace, and the rest of the Phase 6 acceptance pass are not.
+
+### What works
+
+- A bookkeeping role creates a bank account and uploads a statement of at most 5 MB. The bytes stay in `import_batches.file_body`. Mapping parses CSV or the first sheet of an XLSX into integer paise. Dates accept `YYYY-MM-DD`, `DD/MM/YYYY`, `MM/DD/YYYY`, and `DD-MM-YYYY`. Amounts reject more than two decimal places. The web screen uses Date, Narration, Debit, Credit, Reference, and `DD/MM/YYYY`.
+- Confirm enqueues `import_batch`. The worker, connected as `recon_worker`, sets `app.user_id` to the confirming member and posts cash. A credit is debit `bank_clearing` and credit `unapplied_cash`. A debit is debit `outflow` and credit `bank_clearing`. The ledger key is `import-row:{row_id}`.
+- The same file hash for the same account is `409 duplicate_file` and inserts no transactions. The same bank reference and the same amount is skipped as a definitive duplicate. The same reference with a different amount stays in review and cannot be imported as new. The same posted date, amount, direction, and normalized narration with no reference is only a possible duplicate and stays out of totals until skip or import-as-new.
+- `POST /v1/workspaces/{id}/reconciliation/suggestions/generate` scores open credits. Scores are ranks from 0 to 1000. Strict `ready_to_confirm` requires one exact invoice token, an amount equal to outstanding, no customer conflict, a payment date not more than two days before issue, and no tie. Partials, splits, overpayments, ties, and reversals stay `review`. `auto_confirm_strict` remains off, so a strict suggestion still waits for a person unless that setting is turned on.
+- Confirm posts the allocation: debit `unapplied_cash`, credit `accounts_receivable`. The handler claims the idempotency key, locks payment rows in id order, then invoice rows in id order, and refreshes caches from the sum of open allocations. A deferred trigger rejects the commit if a cache disagrees. Reversal appends the opposite journal and marks both allocation rows so neither counts. A bank reversal marks the credit `reversed` and the debit `reversal` and does not post a second cash journal.
+- Overview reports invoiced, outstanding, cash in (posted or reversed credits), unallocated (posted credits only), and cash out. The nav links Transactions, Imports, Reconcile, and Reports to those screens.
+
+### Files created
+
+- `migrations/003_cash.sql`
+- `internal/imports/parse.go`, `internal/imports/service.go`
+- `internal/matching/engine.go`, `internal/matching/engine_test.go`, `internal/matching/service.go`
+- `internal/allocate/service.go`
+- `internal/api/cash.go`
+- `internal/integration/cash_test.go`
+- `apps/web/src/pages/Imports.tsx`, `apps/web/src/pages/Reconcile.tsx`, `apps/web/src/pages/Transactions.tsx`
+
+### Files modified
+
+- `internal/api/server.go`, `internal/jobs/store.go`, `apps/api/cmd/api/main.go`, `apps/worker/cmd/worker/main.go`
+- `internal/integration/phase1_test.go` (wires the new services; `schema_migrations` expects 3)
+- `apps/web/src/api.ts`, `apps/web/src/pages/WorkspaceApp.tsx`
+- `go.mod`, `go.sum` (`github.com/xuri/excelize/v2` v2.9.1)
+- `README.md`, `IMPLEMENTATION_STATUS.md`, `docs/ENGINEERING_JOURNAL.md`, `docs/openapi/openapi.yaml`, `FINANCIAL_INVARIANTS.md` (status line only)
+
+### Decisions and trade-offs
+
+- Cash is posted when the worker imports a row. Allocation is posted when a person confirms. A suggestion is not a reservation.
+- One database transaction covers a batch. The import ledger key still blocks a second post if a retry arrives after a partial commit.
+- Suggestion generation runs in the API. The worker only claims `import_batch` and `ping`.
+- The account currency is the workspace currency. Example 9 is covered by the pure matcher, not by a mixed-currency database row.
+- Confirming a match does not write a customer alias. The alias table and scorer exist. There is no alias API.
+- The web mapping is the fixed Indian-bank CSV shape. The API accepts the full mapping document.
+
+### Tests actually run
+
+From the repo root, exit 0:
+
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+gofmt -w internal apps
+TEST_DATABASE_ADMIN_URL='postgres://srujanaelicherla@localhost:5432/postgres?sslmode=disable' \
+  go test -race -count=1 -timeout 240s ./internal/...
+```
+
+| Package | Result |
+| --- | --- |
+| `internal/api` | ok, 1.585s |
+| `internal/auth` | ok, 2.080s |
+| `internal/integration` | ok, 4.025s (`TestPhase1` and `TestCashImportMatchAndAllocate`, with `-race`) |
+| `internal/matching` | ok, 2.301s |
+| `internal/money` | ok, 3.756s |
+| `internal/platform/config` | ok, 3.303s |
+| `internal/workspaces` | ok, 4.280s |
+
+`TestExamples` covers matching examples 1–5, 8, and 9, and checks that `UPI 12` is not an invoice token. `TestCashImportMatchAndAllocate` covers examples 6 and 7: the second identical file returns 409 and cash stays 1_700_000 paise; UTR `998877` is skipped; the empty-reference row stays in review until import-as-new raises cash to 1_800_000. Two goroutines then allocate one invoice; exactly one returns 200; the replay of that key returns the same allocation id; reverse restores `allocated_minor` to 0 and leaves two allocation rows. The test database is created and dropped as `recon_phase1`.
+
+Frontend, from `apps/web`, all exit 0:
+
+- `npm run typecheck`
+- `npm run lint`
+- `npm test` — Vitest 3.2.7, 5 passed
+- `npm run build` — Vite 7.3.8, 96 modules
+
+Browser, signed in as `phase1.browser@example.com` on Studio Books:
+
+- Overview read the report: outstanding ₹127.00, invoiced ₹177.00, cash in ₹0.00.
+- Added bank account HDFC, uploaded one ₹127.00 credit narrated with `SB-2026-0001`, and confirmed. Status became `completed` and the row was `imported`.
+- Uploading those same bytes again showed “This file was already imported for this account. Cash totals were not changed.”
+- Overview then showed cash in ₹127.00 and unallocated ₹127.00. Outstanding stayed ₹127.00.
+- Find matches returned one suggestion, action ready to confirm, rank 850, proposed ₹127.00 to `SB-2026-0001`. Confirm posted it.
+- Overview then showed outstanding ₹0.00, cash in ₹127.00, unallocated ₹0.00. Transactions listed the credit as posted on 2026-12-17.
+- At 390px the sidebar stacks above the transaction list, which is the existing shell layout.
+
+### How to run it
+
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+DATABASE_MIGRATE_URL='postgres://srujanaelicherla@localhost:5432/recon?sslmode=disable' \
+  RECON_APP_PASSWORD='recon-dev-app-password' \
+  RECON_WORKER_PASSWORD='recon-dev-worker-password' \
+  go run ./apps/api/cmd/migrate
+```
+
+`003_cash.sql` is applied to local database `recon`. API on `:8080` with `AUTH_MODE=hmac`, audience `recon-local`, CORS `http://localhost:5173`. Worker uses `WORKER_DATABASE_URL` for `recon_worker`. Web dev server: `npm run dev` in `apps/web`.
+
+No new external service. Supabase is still unconfigured. Docker is still not accepting connections, so Compose was not run.
+
+### Outstanding risks
+
+- The raw public invoice token is still stored in the idempotency response from Phase 2.
+- Statement bytes in `file_body` are readable by members who can record books. Deleting the file nulls the bytes and keeps the posted rows.
+- The worker must set `app.user_id` to a real member. A missing membership means the row-level policies hide the batch.
+- `auto_confirm_strict` defaults to off. Turning it on posts a strict match without a click.
+- A batch is one transaction. A crash before commit rolls the chunk back; the ledger key is what prevents a double post after a commit.
+- Replay responses are `jsonb`, so spacing can differ from the first `json.Marshal` body. Clients should compare the document, not the bytes.
+
+### Suggested commit message
+
+Phase 2, still uncommitted:
+
+```text
+Add customers, invoice drafts, and receivable journals.
+
+Price lines in integer paise, issue a financial-year number with the receivable, and keep a public invoice link behind a hashed token.
+```
+
+Phases 3–5, also uncommitted. Use a second commit if the history should stay separable:
+
+```text
+Post imported cash and confirmed allocations.
+
+Reject a repeated statement file, rank match suggestions without reserving cash, and lock payments before invoices so one concurrent allocation wins.
+```
+
+Nothing in Phases 1–5 has been committed.
+
+### What to understand from these phases
+
+- A file hash is a definitive duplicate. Amount plus date is not, because two real UPI credits can share both.
+- The lock order is the idempotency row, then payments by id, then invoices by id. The opposite order deadlocks when two allocations overlap.
+- A suggestion is a proposal. Cash stays unallocated until confirm, and confirm re-reads the remaining amounts under the locks.
+- The strict rule is one invoice token, an equal outstanding, no customer conflict, and no tie. A partial or an overpayment always needs a person.
+- A reversal appends journals and marks the original. It does not edit the posted lines or post the bank debit a second time.
 
 ## Phase 2 — Customers and invoices
 
-Customers, draft invoices, issue, credit notes, and a public invoice link are implemented. Bank imports, matching, and payment allocations are not.
+Customers, draft invoices, issue, credit notes, and a public invoice link were implemented in this phase. Imports, matching, and allocations are recorded in the section above.
 
 ### What works
 
@@ -396,7 +634,7 @@ Each phase stops for approval. The detailed behavior for phases 1–6 is already
 
 | Tool | Result |
 | --- | --- |
-| Git | `main` tracking `origin/main`. Phase 0 docs were already committed. Phase 1 and Phase 2 are uncommitted. |
+| Git | `main` tracking `origin/main`. Phase 0 docs were already committed. Phases 1–7 are uncommitted. |
 | Go | 1.27.5 at `/opt/homebrew/bin/go` |
 | Node | v20.19.5, npm available, pnpm absent |
 | Python | 3.12.3 |

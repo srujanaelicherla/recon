@@ -34,3 +34,21 @@ See `docs/adr`. The choices that will be most expensive to reverse are integer m
 - A due date of 2026-06-30 was already overdue on 2026-12-17, so the fixture due date for the unpaid case is 2099-06-30.
 - Browser, on the existing Studio Books workspace: Northwind Studio, a draft whose stored total was ₹177.00, issue number `SB-2026-0001` (the prefix had been changed earlier), a public page, and a ₹50.00 credit that left ₹127.00 on the invoice, the customer, and the overview. The public request was logged as `/v1/public/invoices/:token`.
 - `002_invoices.sql` is now in local database `recon`. The API on `:8080` was restarted so it serves the new routes. Docker is still down. Compose was not run.
+
+## 2026-12-17 — Phases 3–5 cash, matching, allocations
+
+- `go test -race -count=1 -timeout 240s ./internal/...` exited 0, including `TestCashImportMatchAndAllocate`. Two goroutines allocated the same outstanding; one succeeded, the replay returned the same allocation, and reversing it restored the cache. Every ledger entry in that test summed to zero. Importing the same CSV twice left cash-in unchanged. A repeated UTR was skipped; a same-day row with no reference stayed out of the total until import-as-new.
+- `import_rows.errors` must be a JSON array. A nil Go slice marshals to `null` and failed the check, so empty errors are stored as `[]`.
+- `import_as_new` has to skip the possible-duplicate recheck. Reclassifying the row put it back into needs-review and the cash total never moved.
+- `recon_app` needs `UPDATE` on `idempotency_keys`. The finish step writes the stored response, and the first concurrent allocation returned permission denied.
+- Postgres `jsonb` text adds spaces, so a replay is the same document without being byte-identical to `json.Marshal`.
+- Browser, still on Studio Books: overview read the report (`₹127.00` outstanding, then cash in `₹127.00` after one HDFC credit). Uploading the same statement again showed “This file was already imported for this account.” Find matches produced a rank-850 suggestion for `SB-2026-0001`. Confirm posted the allocation. Outstanding and unallocated both became `₹0.00`. Cash in stayed `₹127.00`. The transaction list showed the credit as posted.
+- `003_cash.sql` is applied to local database `recon`. The API and worker were restarted. Docker is still down. Nothing was committed.
+
+## 2026-12-17 — Phases 6 and 7
+
+- `go test -race -count=1 -timeout 240s ./internal/...` exited 0 after `migrations/004_deletion.sql`. `TestAcceptance` covered the twelve MVP checks: cross-workspace 404, the 17_700 paise invoice, a repeated file, a possible duplicate held out of cash, suggestion evidence, a tied review, one winning concurrent allocation, a rejected oversized credit, accountant export with a neutralized `=1+1`, viewer confirm 403, owner file deletion, and the demonstration overview.
+- Deleting allocations and invoices in one transaction trips the deferred balance triggers if the invoice row is already gone when the trigger runs. The deletion function sets `session_replication_role` to `replica` for that transaction only, as the migration owner, and restores it on commit.
+- The overview query defaults to the workspace currency when the query parameter is omitted, so the existing screen keeps working.
+- Frontend typecheck, lint, 5 Vitest tests, and the production build exited 0.
+- Security checklist: retention has no job, CI has no dependency scan, and no host or Supabase project is configured. Those three stay open.

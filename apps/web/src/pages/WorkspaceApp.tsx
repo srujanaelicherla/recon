@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react"
 import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom"
-import { request, type Invoice, type Page, type Session, type Workspace } from "../api"
+import { download, request, type Invoice, type Overview as OverviewReport, type Page, type Session, type Workspace } from "../api"
 import { useAuth } from "../auth"
 import { formatMoney } from "../money"
 import { Customers } from "./Customers"
+import { ImportsPage } from "./Imports"
 import { InvoiceDetail, InvoiceEditor, InvoiceList } from "./Invoices"
-
-const soon = ["Transactions", "Imports", "Reconcile", "Reports"]
+import { ReconcilePage } from "./Reconcile"
+import { TransactionsPage } from "./Transactions"
 const timezones = ["Asia/Kolkata", "Asia/Dubai", "Europe/London", "America/New_York", "America/Los_Angeles", "UTC"]
 const currencies = ["INR", "USD", "EUR", "GBP"]
 
@@ -49,6 +50,10 @@ export function WorkspaceApp() {
         <Route path="invoices" element={<InvoiceList workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
         <Route path="invoices/new" element={<InvoiceEditor workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
         <Route path="invoices/:invoiceId" element={<InvoiceDetail workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
+        <Route path="transactions" element={<TransactionsPage workspaceId={active.id} />} />
+        <Route path="imports" element={<ImportsPage workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
+        <Route path="reconcile" element={<ReconcilePage workspaceId={active.id} currency={active.base_currency} role={active.role} />} />
+        <Route path="reports" element={<Reports workspace={active} />} />
         <Route path="settings" element={<WorkspaceSettings workspace={active} onSaved={load} />} />
         <Route path="account" element={<AccountSettings />} />
         <Route path="new" element={<Onboarding onCreated={load} embedded />} />
@@ -68,6 +73,7 @@ function Shell({ workspaces, active, onSwitch, children }: {
     <div className="min-h-screen md:grid md:grid-cols-[16rem_1fr]">
       <aside className="border-b border-line bg-card px-4 py-5 md:min-h-screen md:border-b-0 md:border-r">
         <Link to="/" className="serif px-2 text-2xl">Recon</Link>
+        {active.data_origin === "demo" ? <p className="mt-3 px-2 text-sm font-medium">Demonstration data</p> : null}
         <label className="field mt-6 px-2">
           <span>Workspace</span>
           <select value={active.id} onChange={(event) => void onSwitch(event.target.value)}>
@@ -79,11 +85,10 @@ function Shell({ workspaces, active, onSwitch, children }: {
           <NavLink to="/app" end className="rounded-lg px-2 py-2 hover:bg-paper">Overview</NavLink>
           <NavLink to="/app/customers" className="rounded-lg px-2 py-2 hover:bg-paper">Customers</NavLink>
           <NavLink to="/app/invoices" className="rounded-lg px-2 py-2 hover:bg-paper">Invoices</NavLink>
-          {soon.map((label) => (
-            <button key={label} type="button" className="nav-soon rounded-lg px-2 py-2 text-left" disabled aria-disabled="true">
-              {label} <span className="text-xs uppercase tracking-wide">Soon</span>
-            </button>
-          ))}
+          <NavLink to="/app/transactions" className="rounded-lg px-2 py-2 hover:bg-paper">Transactions</NavLink>
+          <NavLink to="/app/imports" className="rounded-lg px-2 py-2 hover:bg-paper">Imports</NavLink>
+          <NavLink to="/app/reconcile" className="rounded-lg px-2 py-2 hover:bg-paper">Reconcile</NavLink>
+          <NavLink to="/app/reports" className="rounded-lg px-2 py-2 hover:bg-paper">Reports</NavLink>
           <NavLink to="/app/settings" className="rounded-lg px-2 py-2 hover:bg-paper">Business settings</NavLink>
           <NavLink to="/app/account" className="rounded-lg px-2 py-2 hover:bg-paper">Account</NavLink>
         </nav>
@@ -93,53 +98,88 @@ function Shell({ workspaces, active, onSwitch, children }: {
   )
 }
 
-function Overview({ workspace }: { workspace: Workspace }) {
+const agingLabels: Record<string, string> = {
+  current: "Current",
+  "1_30": "1–30 days",
+  "31_60": "31–60 days",
+  "61_90": "61–90 days",
+  over_90: "Over 90 days",
+}
+
+function Overview({ workspace, allowExport = false }: { workspace: Workspace; allowExport?: boolean }) {
   const auth = useAuth()
-  const [invoices, setInvoices] = useState<Invoice[] | null>(null)
-  const [more, setMore] = useState(false)
+  const [report, setReport] = useState<OverviewReport | null>(null)
+  const [invoices, setInvoices] = useState<Invoice[]>([])
   const [error, setError] = useState("")
+  const [from, setFrom] = useState("")
+  const [to, setTo] = useState("")
 
   useEffect(() => {
     let cancelled = false
-    request<Page<Invoice>>(`/v1/workspaces/${workspace.id}/invoices`, { token: auth.accessToken })
-      .then((page) => {
-        if (cancelled) return
-        setInvoices(page.data)
-        setMore(page.page.has_more)
-      })
-      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not load invoices.") })
+    const query = new URLSearchParams()
+    if (from) query.set("from", from)
+    if (to) query.set("to", to)
+    const suffix = query.toString() ? `?${query.toString()}` : ""
+    Promise.all([
+      request<OverviewReport>(`/v1/workspaces/${workspace.id}/reports/overview${suffix}`, { token: auth.accessToken }),
+      request<Page<Invoice>>(`/v1/workspaces/${workspace.id}/invoices`, { token: auth.accessToken }),
+    ]).then(([overview, page]) => {
+      if (cancelled) return
+      setReport(overview)
+      setInvoices(page.data.filter((invoice) => invoice.status === "issued"))
+    }).catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not load the overview.") })
     return () => { cancelled = true }
-  }, [auth.accessToken, workspace.id])
+  }, [auth.accessToken, workspace.id, from, to])
 
-  const issued = (invoices ?? []).filter((invoice) => invoice.status === "issued" && invoice.currency === workspace.base_currency)
-  const outstanding = issued.reduce((sum, invoice) => sum + invoice.outstanding_minor, 0)
+  async function exportReport(format: "csv" | "xlsx") {
+    setError("")
+    try {
+      const blob = await download(`/v1/workspaces/${workspace.id}/reports/exports`, auth.accessToken ?? "", { format })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement("a")
+      link.href = url
+      link.download = format === "csv" ? "reconciliation.csv" : "reconciliation.xlsx"
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export the report.")
+    }
+  }
+
+  const empty = report !== null && report.invoiced_minor === 0 && report.cash_in_minor === 0
 
   return (
     <main>
       <p className="text-sm text-muted">{workspace.role} · {workspace.base_currency} · {workspace.timezone}</p>
       <h1 className="mt-2 text-4xl">{workspace.name}</h1>
-      {workspace.data_origin === "demo" ? <p className="mt-3 text-sm font-medium">Demonstration data</p> : null}
       <section className="mt-8 max-w-2xl rounded-2xl border border-line bg-card p-6">
         {error ? <p role="alert">{error}</p> : null}
-        {invoices === null && !error ? <p>Loading invoices…</p> : null}
-        {invoices && invoices.length === 0 ? (
-          <>
-            <h2 className="text-2xl">No invoices yet</h2>
-            <p className="mt-3 leading-relaxed text-muted">
-              Add a customer, then save a draft. Bank transactions are not in this build, so this page does not show cash received.
-            </p>
-          </>
+        <div className="flex flex-wrap gap-3">
+          <label className="field"><span>From</span><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+          <label className="field"><span>To</span><input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+        </div>
+        {report === null && !error ? <p className="mt-4">Loading figures…</p> : null}
+        {empty ? (
+          <p className="mt-4 leading-relaxed text-muted">
+            No invoices or payments in this range. <Link className="underline" to="/app/invoices/new">Create an invoice</Link> or <Link className="underline" to="/app/imports">import a statement</Link>.
+          </p>
         ) : null}
-        {invoices && invoices.length > 0 ? (
+        {report && !empty ? (
           <>
-            {issued.length === 0 ? <h2 className="text-2xl">Drafts only</h2> : <h2 className="text-2xl">{formatMoney(outstanding, workspace.base_currency)} outstanding</h2>}
+            <h2 className="mt-4 text-2xl">{formatMoney(report.outstanding_minor, report.currency)} outstanding</h2>
             <p className="mt-3 text-sm text-muted">
-              {issued.length === 0
-                ? "Nothing has been issued, so there is no receivable yet."
-                : `Sum of issued ${workspace.base_currency} invoices on this page.${more ? " Older invoices are not included." : ""} Payments are not recorded yet, so credits are the only reductions.`}
+              Invoiced {formatMoney(report.invoiced_minor, report.currency)} · overdue {formatMoney(report.overdue_minor, report.currency)} · cash in {formatMoney(report.cash_in_minor, report.currency)} · unallocated {formatMoney(report.unallocated_minor, report.currency)} · cash out {formatMoney(report.cash_out_minor, report.currency)}. Reconciliation rate {(report.reconciliation_rate_bps / 100).toFixed(2)}%. These are {report.currency} rows only.
             </p>
             <ul className="mt-4 grid gap-2 text-sm">
-              {issued.slice(0, 5).map((invoice) => (
+              {(report.aging ?? []).map((bucket) => (
+                <li key={bucket.bucket} className="flex justify-between gap-4">
+                  <span>{agingLabels[bucket.bucket] ?? bucket.bucket}</span>
+                  <span>{formatMoney(bucket.amount_minor, report.currency)}</span>
+                </li>
+              ))}
+            </ul>
+            <ul className="mt-4 grid gap-2 text-sm">
+              {invoices.slice(0, 5).map((invoice) => (
                 <li key={invoice.id} className="flex justify-between gap-4">
                   <Link to={`/app/invoices/${invoice.id}`} className="underline">{invoice.number}</Link>
                   <span>{formatMoney(invoice.outstanding_minor, invoice.currency)}</span>
@@ -148,10 +188,20 @@ function Overview({ workspace }: { workspace: Workspace }) {
             </ul>
           </>
         ) : null}
+        {allowExport ? (
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button className="btn btn-secondary" type="button" onClick={() => void exportReport("csv")}>Export CSV</button>
+            <button className="btn btn-secondary" type="button" onClick={() => void exportReport("xlsx")}>Export XLSX</button>
+          </div>
+        ) : null}
         <p className="mt-4 text-sm text-muted">Automatic match posting is {workspace.auto_confirm_strict ? "on" : "off"}.</p>
       </section>
     </main>
   )
+}
+
+function Reports({ workspace }: { workspace: Workspace }) {
+  return <Overview workspace={workspace} allowExport />
 }
 
 function BusinessTypeField({ value, onChange, disabled = false }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
@@ -198,7 +248,7 @@ function Onboarding({ onCreated, embedded = false }: { onCreated: () => Promise<
   return (
     <main className={embedded ? "" : "mx-auto max-w-lg px-6 py-16"}>
       <h1 className="text-4xl">{embedded ? "New workspace" : "Create your workspace"}</h1>
-      <p className="mt-3 mb-8 text-muted">Defaults suit an Indian business. You can change the currency and time zone. Totals are never added across currencies.</p>
+      <p className="mt-3 mb-8 text-muted">Defaults suit an Indian business. You can change the currency and time zone, then skip straight to the overview. Invoice and import steps are optional. Totals are never added across currencies.</p>
       <form className="grid gap-4" onSubmit={onSubmit}>
         <label className="field"><span>Business name</span><input required value={name} onChange={(e) => setName(e.target.value)} /></label>
         <BusinessTypeField value={businessType} onChange={setBusinessType} />
@@ -215,8 +265,23 @@ function Onboarding({ onCreated, embedded = false }: { onCreated: () => Promise<
         {message ? <p role="alert" className="text-sm text-danger">{message}</p> : null}
         <button className="btn btn-primary" disabled={pending} type="submit">{pending ? "Saving…" : "Create workspace"}</button>
       </form>
+      <button className="btn btn-secondary mt-4" type="button" disabled={pending} onClick={() => void openDemo()}>Open demonstration books</button>
     </main>
   )
+
+  async function openDemo() {
+    setPending(true)
+    setMessage("")
+    try {
+      await request("/v1/workspaces/demo", { token: auth.accessToken, body: {} })
+      await auth.refreshUser()
+      await onCreated()
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Could not open the demonstration books.")
+    } finally {
+      setPending(false)
+    }
+  }
 }
 
 function WorkspaceSettings({ workspace, onSaved }: { workspace: Workspace; onSaved: () => Promise<void> }) {
@@ -302,7 +367,41 @@ function WorkspaceSettings({ workspace, onSaved }: { workspace: Workspace; onSav
         {message ? <p role="status" className="text-sm">{message}</p> : null}
         {canEdit ? <button className="btn btn-primary" disabled={pending} type="submit">{pending ? "Saving…" : "Save settings"}</button> : null}
       </form>
+      {workspace.role === "owner" ? <DeleteBooks workspaceId={workspace.id} onDeleted={onSaved} /> : null}
     </main>
+  )
+}
+
+function DeleteBooks({ workspaceId, onDeleted }: { workspaceId: string; onDeleted: () => Promise<void> }) {
+  const auth = useAuth()
+  const [password, setPassword] = useState("")
+  const [message, setMessage] = useState("")
+  const [pending, setPending] = useState(false)
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    setPending(true)
+    setMessage("")
+    try {
+      await request(`/v1/workspaces/${workspaceId}/data-deletion`, { token: auth.accessToken, body: { password } })
+      setPassword("")
+      await onDeleted()
+      setMessage("Financial records were deleted. The workspace and its members remain.")
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Could not delete the financial records.")
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <form className="mt-12 grid gap-4 border-t border-line pt-8" onSubmit={onSubmit}>
+      <h2 className="text-2xl">Delete financial records</h2>
+      <p className="text-sm text-muted">Enter your password. Invoices, payments, imports, and allocations are removed. Workspace settings stay.</p>
+      <label className="field"><span>Password</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+      {message ? <p role="status" className="text-sm">{message}</p> : null}
+      <button className="btn w-fit" disabled={pending} type="submit">{pending ? "Deleting…" : "Delete records"}</button>
+    </form>
   )
 }
 

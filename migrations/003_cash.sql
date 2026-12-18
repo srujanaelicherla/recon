@@ -233,6 +233,8 @@ GRANT EXECUTE ON FUNCTION app_current_user_id() TO recon_worker;
 GRANT EXECUTE ON FUNCTION app_visible_workspace_ids() TO recon_worker;
 GRANT EXECUTE ON FUNCTION app_workspace_role(uuid) TO recon_worker;
 
+GRANT UPDATE ON idempotency_keys TO recon_app;
+
 GRANT SELECT, INSERT ON customer_aliases TO recon_app;
 GRANT SELECT, INSERT ON source_accounts TO recon_app;
 GRANT SELECT, INSERT, UPDATE ON import_batches TO recon_app;
@@ -265,6 +267,11 @@ ALTER TABLE match_candidates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE match_candidates FORCE ROW LEVEL SECURITY;
 ALTER TABLE allocations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE allocations FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY idempotency_update ON idempotency_keys
+    FOR UPDATE TO recon_app
+    USING (workspace_id IN (SELECT app_visible_workspace_ids()))
+    WITH CHECK (workspace_id IN (SELECT app_visible_workspace_ids()));
 
 CREATE POLICY customer_aliases_select ON customer_aliases
     FOR SELECT TO recon_app

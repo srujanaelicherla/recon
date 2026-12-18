@@ -95,6 +95,7 @@ export type PublicInvoice = {
   due_date: string | null
   payment_instructions: string
   lines: InvoiceLine[]
+  data_origin: string
 }
 
 export type Page<T> = {
@@ -130,6 +131,96 @@ export async function request<T>(
       payload?.error?.code ?? "request_failed",
       payload?.error?.message ?? "The request failed.",
     )
+  }
+  return payload as T
+}
+
+export type Overview = {
+  currency: string
+  from?: string
+  to?: string
+  data_origin: string
+  invoiced_minor: number
+  outstanding_minor: number
+  overdue_minor: number
+  cash_in_minor: number
+  unallocated_minor: number
+  cash_out_minor: number
+  reconciliation_rate_bps: number
+  aging: { bucket: string; amount_minor: number }[]
+}
+
+export async function download(path: string, token: string, body: unknown): Promise<Blob> {
+  const headers = new Headers({ "Content-Type": "application/json" })
+  if (token) headers.set("Authorization", `Bearer ${token}`)
+  const response = await fetch(`${apiBase()}${path}`, { method: "POST", headers, body: JSON.stringify(body) })
+  if (!response.ok) {
+    const text = await response.text()
+    const payload = text ? JSON.parse(text) as { error?: { code?: string; message?: string } } : null
+    throw new ApiError(response.status, payload?.error?.code ?? "request_failed", payload?.error?.message ?? "The request failed.")
+  }
+  return response.blob()
+}
+
+export type SourceAccount = {
+  id: string
+  display_name: string
+  kind: string
+  currency: string
+}
+
+export type ImportBatch = {
+  id: string
+  source_account_id: string
+  status: string
+  original_filename: string
+  rows?: ImportRow[]
+  job_id?: string
+}
+
+export type ImportRow = {
+  id: string
+  row_number: number
+  status: string
+  duplicate_class: string
+  parsed: { posted_on?: string; description?: string; direction?: string; amount_minor?: number; reference?: string }
+  errors?: string[]
+}
+
+export type BankTransaction = {
+  id: string
+  posted_on: string
+  description: string
+  reference: string | null
+  direction: string
+  amount_minor: number
+  currency: string
+  allocated_minor: number
+  unallocated_minor: number
+  status: string
+}
+
+export type Suggestion = {
+  id: string
+  transaction_id: string
+  score: number
+  action: string
+  status: string
+  evidence: { reason?: string; kind?: string }
+  candidates: { invoice_id: string; invoice_number: string; proposed_amount_minor: number }[]
+}
+
+export async function upload<T>(path: string, file: File, fields: Record<string, string>, token: string | null): Promise<T> {
+  const body = new FormData()
+  body.set("file", file)
+  for (const [key, value] of Object.entries(fields)) body.set(key, value)
+  const headers = new Headers()
+  if (token) headers.set("Authorization", `Bearer ${token}`)
+  const response = await fetch(`${apiBase()}${path}`, { method: "POST", headers, body })
+  const text = await response.text()
+  const payload = text ? JSON.parse(text) as { error?: { code?: string; message?: string } } : null
+  if (!response.ok) {
+    throw new ApiError(response.status, payload?.error?.code ?? "request_failed", payload?.error?.message ?? "The request failed.")
   }
   return payload as T
 }

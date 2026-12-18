@@ -120,6 +120,7 @@ type PublicInvoice struct {
 	DueDate             *string      `json:"due_date"`
 	PaymentInstructions string       `json:"payment_instructions"`
 	Lines               []PublicLine `json:"lines"`
+	DataOrigin          string       `json:"data_origin"`
 }
 
 type Response struct {

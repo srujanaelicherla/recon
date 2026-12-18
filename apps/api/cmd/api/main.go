@@ -15,11 +15,13 @@ import (
 	"github.com/srujanaelicherla/recon/internal/auth"
 	"github.com/srujanaelicherla/recon/internal/billing"
 	"github.com/srujanaelicherla/recon/internal/db"
+	"github.com/srujanaelicherla/recon/internal/demo"
 	"github.com/srujanaelicherla/recon/internal/imports"
 	"github.com/srujanaelicherla/recon/internal/matching"
 	"github.com/srujanaelicherla/recon/internal/platform/config"
 	"github.com/srujanaelicherla/recon/internal/platform/httpx"
 	"github.com/srujanaelicherla/recon/internal/platform/limit"
+	"github.com/srujanaelicherla/recon/internal/reports"
 	"github.com/srujanaelicherla/recon/internal/workspaces"
 )
 
@@ -71,6 +73,12 @@ func run(log *slog.Logger) error {
 		Imports:    &imports.Service{Pool: pool},
 		Matching:   &matching.Service{Pool: pool, Allocate: &allocate.Service{Pool: pool}},
 		Allocate:   &allocate.Service{Pool: pool},
+		Reports:    &reports.Service{Pool: pool},
+		Demo: &demo.Service{
+			Workspaces: &workspaces.Service{Pool: pool},
+			Billing:    &billing.Service{Pool: pool},
+			Imports:    &imports.Service{Pool: pool},
+		},
 		AuthMode:   cfg.AuthMode,
 		CORSOrigin: cfg.CORSOrigin,
 		Limiter:    &limit.Limiter{Limit: 20, Window: time.Minute},

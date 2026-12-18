@@ -526,10 +526,10 @@ func (s *Service) Public(ctx context.Context, token string) (PublicInvoice, erro
 	var lines []byte
 	err := s.Pool.QueryRow(ctx, `
 		SELECT business_name, customer_name, number, status, currency, total_minor, outstanding_minor,
-			due_date, payment_instructions, lines
+			due_date, payment_instructions, lines, data_origin
 		FROM public_invoice_by_token($1)`, sum[:]).Scan(
 		&invoice.BusinessName, &invoice.CustomerName, &invoice.Number, &invoice.Status, &invoice.Currency,
-		&invoice.TotalMinor, &invoice.OutstandingMinor, &due, &invoice.PaymentInstructions, &lines)
+		&invoice.TotalMinor, &invoice.OutstandingMinor, &due, &invoice.PaymentInstructions, &lines, &invoice.DataOrigin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PublicInvoice{}, missing("invoice")
 	}

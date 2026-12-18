@@ -1,6 +1,6 @@
 # Financial invariants
 
-Status: Phase 0 proposal. These rules are the contract for later code and tests. No ledger code exists yet.
+Status: these rules are the contract. Issue, credit, import, and allocation journals now follow them. Current behavior is in `IMPLEMENTATION_STATUS.md`.
 
 Recon keeps an operational subledger for invoices, payments, allocations, credit notes, and reversals. It is not a statutory general ledger.
 

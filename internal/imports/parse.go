@@ -3,6 +3,7 @@ package imports
 import (
 	"bytes"
 	"encoding/csv"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -54,6 +55,9 @@ func parseCSV(body []byte, mapping Mapping) ([]Row, error) {
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
+	if err := limitRows(records); err != nil {
+		return nil, err
+	}
 	return mapRecords(records, mapping), nil
 }
 
@@ -68,7 +72,17 @@ func parseXLSX(body []byte, mapping Mapping) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := limitRows(records); err != nil {
+		return nil, err
+	}
 	return mapRecords(records, mapping), nil
+}
+
+func limitRows(records [][]string) error {
+	if len(records) > 5001 {
+		return fmt.Errorf("a statement can contain at most 5000 rows")
+	}
+	return nil
 }
 
 func mapRecords(records [][]string, mapping Mapping) []Row {

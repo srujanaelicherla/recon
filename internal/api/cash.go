@@ -184,6 +184,10 @@ func (s *Server) deleteImportFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if ws.Role != workspaces.RoleOwner {
+		httpx.Error(w, r, http.StatusForbidden, "forbidden", "Only an owner can delete the uploaded file.")
+		return
+	}
 	batchID, ok := pathUUID(w, r, "importID", "import")
 	if !ok {
 		return
@@ -365,7 +369,20 @@ func (s *Server) overviewReport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	report, err := s.Allocate.Overview(r.Context(), user.ID, ws.ID, ws.BaseCurrency)
+	currency := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("currency")))
+	if currency == "" {
+		currency = ws.BaseCurrency
+	}
+	if currency != ws.BaseCurrency {
+		httpx.Error(w, r, http.StatusUnprocessableEntity, "currency_mismatch", "This report uses the workspace currency only.")
+		return
+	}
+	from, to, err := reportDates(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	report, err := s.Allocate.Overview(r.Context(), user.ID, ws.ID, currency, from, to)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

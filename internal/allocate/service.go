@@ -41,13 +41,24 @@ type Result struct {
 	Allocations []Allocation `json:"allocations"`
 }
 
+type AgingBucket struct {
+	Bucket      string `json:"bucket"`
+	AmountMinor int64  `json:"amount_minor"`
+}
+
 type Overview struct {
-	Currency         string `json:"currency"`
-	InvoicedMinor    int64  `json:"invoiced_minor"`
-	OutstandingMinor int64  `json:"outstanding_minor"`
-	CashInMinor      int64  `json:"cash_in_minor"`
-	UnallocatedMinor int64  `json:"unallocated_minor"`
-	CashOutMinor     int64  `json:"cash_out_minor"`
+	Currency              string        `json:"currency"`
+	From                  string        `json:"from,omitempty"`
+	To                    string        `json:"to,omitempty"`
+	DataOrigin            string        `json:"data_origin"`
+	InvoicedMinor         int64         `json:"invoiced_minor"`
+	OutstandingMinor      int64         `json:"outstanding_minor"`
+	OverdueMinor          int64         `json:"overdue_minor"`
+	CashInMinor           int64         `json:"cash_in_minor"`
+	UnallocatedMinor      int64         `json:"unallocated_minor"`
+	CashOutMinor          int64         `json:"cash_out_minor"`
+	ReconciliationRateBps int           `json:"reconciliation_rate_bps"`
+	Aging                 []AgingBucket `json:"aging"`
 }
 
 func (s *Service) Apply(ctx context.Context, userID, workspaceID, transactionID uuid.UUID, key string, hash []byte, slices []Slice) (int, []byte, error) {
@@ -281,23 +292,94 @@ func (s *Service) ReverseBank(ctx context.Context, userID, workspaceID, debitID,
 	return status, body, err
 }
 
-func (s *Service) Overview(ctx context.Context, userID, workspaceID uuid.UUID, currency string) (Overview, error) {
+func (s *Service) Overview(ctx context.Context, userID, workspaceID uuid.UUID, currency string, from, to *time.Time) (Overview, error) {
 	var out Overview
 	out.Currency = currency
+	if from != nil {
+		out.From = from.Format("2006-01-02")
+	}
+	if to != nil {
+		out.To = to.Format("2006-01-02")
+	}
+	var fromArg, toArg any
+	if from != nil {
+		fromArg = out.From
+	}
+	if to != nil {
+		toArg = out.To
+	}
 	err := db.WithUser(ctx, s.Pool, userID, func(tx pgx.Tx) error {
+		var origin, timezone string
+		err := tx.QueryRow(ctx, `SELECT data_origin, timezone FROM workspaces WHERE id = $1`, workspaceID).Scan(&origin, &timezone)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.New(http.StatusNotFound, "not_found", "We couldn't find that workspace.")
+		}
+		if err != nil {
+			return err
+		}
+		out.DataOrigin = origin
+		loc, err := time.LoadLocation(timezone)
+		if err != nil {
+			loc = time.UTC
+		}
+		now := time.Now().In(loc)
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+		var current, d30, d60, d90, over int64
 		if err := tx.QueryRow(ctx, `
 			SELECT
 				COALESCE(sum(total_minor) FILTER (WHERE status = 'issued'), 0),
-				COALESCE(sum(total_minor - allocated_minor - credited_minor) FILTER (WHERE status = 'issued'), 0)
-			FROM invoices WHERE workspace_id = $1 AND currency = $2`, workspaceID, currency).Scan(&out.InvoicedMinor, &out.OutstandingMinor); err != nil {
+				COALESCE(sum(total_minor - allocated_minor - credited_minor) FILTER (WHERE status = 'issued'), 0),
+				COALESCE(sum(total_minor - allocated_minor - credited_minor) FILTER (
+					WHERE status = 'issued' AND due_date IS NOT NULL AND due_date < $5::date
+				), 0),
+				COALESCE(sum(total_minor - allocated_minor - credited_minor) FILTER (
+					WHERE status = 'issued' AND (due_date IS NULL OR due_date >= $5::date)
+				), 0),
+				COALESCE(sum(total_minor - allocated_minor - credited_minor) FILTER (
+					WHERE status = 'issued' AND due_date < $5::date AND due_date >= ($5::date - 30)
+				), 0),
+				COALESCE(sum(total_minor - allocated_minor - credited_minor) FILTER (
+					WHERE status = 'issued' AND due_date < ($5::date - 30) AND due_date >= ($5::date - 60)
+				), 0),
+				COALESCE(sum(total_minor - allocated_minor - credited_minor) FILTER (
+					WHERE status = 'issued' AND due_date < ($5::date - 60) AND due_date >= ($5::date - 90)
+				), 0),
+				COALESCE(sum(total_minor - allocated_minor - credited_minor) FILTER (
+					WHERE status = 'issued' AND due_date < ($5::date - 90)
+				), 0)
+			FROM invoices
+			WHERE workspace_id = $1 AND currency = $2
+				AND ($3::date IS NULL OR issue_date >= $3::date)
+				AND ($4::date IS NULL OR issue_date <= $4::date)`,
+			workspaceID, currency, fromArg, toArg, today).Scan(
+			&out.InvoicedMinor, &out.OutstandingMinor, &out.OverdueMinor, &current, &d30, &d60, &d90, &over); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `
+		out.Aging = []AgingBucket{
+			{Bucket: "current", AmountMinor: current},
+			{Bucket: "1_30", AmountMinor: d30},
+			{Bucket: "31_60", AmountMinor: d60},
+			{Bucket: "61_90", AmountMinor: d90},
+			{Bucket: "over_90", AmountMinor: over},
+		}
+		var allocated int64
+		if err := tx.QueryRow(ctx, `
 			SELECT
 				COALESCE(sum(amount_minor) FILTER (WHERE direction = 'credit' AND status IN ('posted', 'reversed')), 0),
 				COALESCE(sum(amount_minor - allocated_minor) FILTER (WHERE direction = 'credit' AND status = 'posted'), 0),
-				COALESCE(sum(amount_minor) FILTER (WHERE direction = 'debit'), 0)
-			FROM transactions WHERE workspace_id = $1 AND currency = $2`, workspaceID, currency).Scan(&out.CashInMinor, &out.UnallocatedMinor, &out.CashOutMinor)
+				COALESCE(sum(amount_minor) FILTER (WHERE direction = 'debit'), 0),
+				COALESCE(sum(allocated_minor) FILTER (WHERE direction = 'credit' AND status IN ('posted', 'reversed')), 0)
+			FROM transactions
+			WHERE workspace_id = $1 AND currency = $2
+				AND ($3::date IS NULL OR posted_on >= $3::date)
+				AND ($4::date IS NULL OR posted_on <= $4::date)`,
+			workspaceID, currency, fromArg, toArg).Scan(&out.CashInMinor, &out.UnallocatedMinor, &out.CashOutMinor, &allocated); err != nil {
+			return err
+		}
+		if out.CashInMinor > 0 {
+			out.ReconciliationRateBps = int(allocated * 10000 / out.CashInMinor)
+		}
+		return nil
 	})
 	return out, err
 }

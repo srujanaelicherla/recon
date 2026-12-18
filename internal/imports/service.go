@@ -336,7 +336,7 @@ func (s *Service) Decide(ctx context.Context, userID, workspaceID, batchID, rowI
 			return err
 		}
 		if batchStatus == "completed" {
-			return importRow(ctx, tx, workspaceID, accountID, rowID)
+			return importRow(ctx, tx, workspaceID, accountID, rowID, true)
 		}
 		return nil
 	})
@@ -434,7 +434,7 @@ func (s *Service) Process(ctx context.Context, userID, batchID uuid.UUID) error 
 		}
 		for _, item := range pendingRows {
 			if item.status == "valid" {
-				if err := importRow(ctx, tx, workspaceID, accountID, item.id); err != nil {
+				if err := importRow(ctx, tx, workspaceID, accountID, item.id, false); err != nil {
 					return err
 				}
 			}
@@ -541,7 +541,7 @@ func (s *Service) CreateTransaction(ctx context.Context, userID, workspaceID, ac
 	return txn, err
 }
 
-func importRow(ctx context.Context, tx pgx.Tx, workspaceID, accountID, rowID uuid.UUID) error {
+func importRow(ctx context.Context, tx pgx.Tx, workspaceID, accountID, rowID uuid.UUID, force bool) error {
 	var number int
 	var status, class string
 	var parsedRaw []byte
@@ -574,7 +574,7 @@ func importRow(ctx context.Context, tx pgx.Tx, workspaceID, accountID, rowID uui
 	}
 	row := Row{Number: number, PostedOn: parsed.PostedOn, Description: parsed.Description, Reference: parsed.Reference, Direction: parsed.Direction, AmountMinor: parsed.AmountMinor}
 	nextStatus, nextClass := classify(row, existing)
-	if nextStatus != "valid" {
+	if !force && nextStatus != "valid" {
 		_, err = tx.Exec(ctx, `UPDATE import_rows SET status = $2, duplicate_class = $3 WHERE id = $1`, rowID, nextStatus, nextClass)
 		return err
 	}
@@ -662,10 +662,10 @@ func insertPreview(ctx context.Context, tx pgx.Tx, workspaceID, batchID uuid.UUI
 		"posted_on": row.PostedOn, "value_on": row.ValueOn, "description": row.Description,
 		"reference": row.Reference, "direction": row.Direction, "amount_minor": row.AmountMinor,
 	})
-	errs, _ := json.Marshal(row.Errors)
-	if errs == nil {
-		errs = []byte("[]")
+	if row.Errors == nil {
+		row.Errors = []string{}
 	}
+	errs, _ := json.Marshal(row.Errors)
 	var ref *string
 	if row.Reference != "" {
 		ref = &row.Reference

@@ -16,12 +16,14 @@ import (
 	"github.com/srujanaelicherla/recon/internal/auth"
 	"github.com/srujanaelicherla/recon/internal/billing"
 	"github.com/srujanaelicherla/recon/internal/db"
+	"github.com/srujanaelicherla/recon/internal/demo"
 	"github.com/srujanaelicherla/recon/internal/imports"
 	"github.com/srujanaelicherla/recon/internal/jobs"
 	"github.com/srujanaelicherla/recon/internal/matching"
 	"github.com/srujanaelicherla/recon/internal/platform/config"
 	"github.com/srujanaelicherla/recon/internal/platform/httpx"
 	"github.com/srujanaelicherla/recon/internal/platform/limit"
+	"github.com/srujanaelicherla/recon/internal/reports"
 	"github.com/srujanaelicherla/recon/internal/workspaces"
 )
 
@@ -35,6 +37,8 @@ type Server struct {
 	Imports    *imports.Service
 	Matching   *matching.Service
 	Allocate   *allocate.Service
+	Reports    *reports.Service
+	Demo       *demo.Service
 	AuthMode   string
 	CORSOrigin string
 	Limiter    *limit.Limiter
@@ -54,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/me/password", s.withAuth(s.changePassword))
 	mux.HandleFunc("PUT /v1/me/active-workspace", s.withAuth(s.setActiveWorkspace))
 	mux.HandleFunc("POST /v1/workspaces", s.withAuth(s.createWorkspace))
+	mux.HandleFunc("POST /v1/workspaces/demo", s.withAuth(s.createDemo))
 	mux.HandleFunc("GET /v1/workspaces", s.withAuth(s.listWorkspaces))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}", s.withAuth(s.getWorkspace))
 	mux.HandleFunc("PATCH /v1/workspaces/{workspaceID}", s.withAuth(s.updateWorkspace))
@@ -94,6 +99,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/allocations", s.withAuth(s.createAllocation))
 	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/allocations/{allocationID}/reverse", s.withAuth(s.reverseAllocation))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/reports/overview", s.withAuth(s.overviewReport))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/reports/reconciliation", s.withAuth(s.reconciliationReport))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/reports/exports", s.withAuth(s.exportReport))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/data-deletion", s.withAuth(s.deleteWorkspaceData))
 	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/jobs/ping", s.withAuth(s.pingJob))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/jobs", s.withAuth(s.listJobs))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/jobs/{jobID}", s.withAuth(s.getJob))
