@@ -10,7 +10,7 @@ export function Landing() {
           <Link to="/signup" className="btn btn-primary">Create account</Link>
         </nav>
       </header>
-      <main className="mx-auto max-w-5xl px-6 pb-20">
+      <main className="hero mx-auto max-w-5xl px-6 pb-20">
         <p className="text-sm font-medium tracking-wide text-accent">Free beta · India first</p>
         <h1 className="mt-4 max-w-3xl text-5xl leading-tight md:text-6xl">Know where every payment went.</h1>
         <p className="mt-6 max-w-2xl text-lg leading-relaxed text-muted">

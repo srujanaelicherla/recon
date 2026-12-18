@@ -105,33 +105,60 @@ export type Page<T> = {
 
 const apiBase = () => import.meta.env.VITE_API_URL || "http://localhost:8080"
 
-export async function request<T>(
-  path: string,
-  options: {
-    method?: string
-    body?: unknown
-    token?: string | null
-    idempotencyKey?: string
-  } = {},
-): Promise<T> {
+type Call = {
+  method?: string
+  body?: unknown
+  token?: string | null
+  idempotencyKey?: string
+  skipAuthRetry?: boolean
+}
+
+let sessionRefresher: (() => Promise<string | null>) | null = null
+let refreshInFlight: Promise<string | null> | null = null
+
+export function setSessionRefresher(fn: (() => Promise<string | null>) | null) {
+  sessionRefresher = fn
+}
+
+export function refreshAccessToken() {
+  if (!sessionRefresher) return Promise.resolve(null)
+  if (!refreshInFlight) {
+    refreshInFlight = sessionRefresher().finally(() => {
+      refreshInFlight = null
+    })
+  }
+  return refreshInFlight
+}
+
+async function fetchOnce(path: string, options: Call, token: string | null | undefined) {
   const headers = new Headers()
   if (options.body !== undefined) headers.set("Content-Type", "application/json")
-  if (options.token) headers.set("Authorization", `Bearer ${options.token}`)
+  if (token) headers.set("Authorization", `Bearer ${token}`)
   if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey)
-  const response = await fetch(`${apiBase()}${path}`, {
+  return fetch(`${apiBase()}${path}`, {
     method: options.method ?? (options.body !== undefined ? "POST" : "GET"),
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   })
+}
+
+async function fetchAuthed(path: string, options: Call) {
+  const response = await fetchOnce(path, options, options.token)
+  if (response.status !== 401 || !options.token || options.skipAuthRetry) return response
+  const next = await refreshAccessToken()
+  if (!next || next === options.token) return response
+  return fetchOnce(path, options, next)
+}
+
+function errorFrom(status: number, payload: { error?: { code?: string; message?: string } } | null) {
+  return new ApiError(status, payload?.error?.code ?? "request_failed", payload?.error?.message ?? "The request failed.")
+}
+
+export async function request<T>(path: string, options: Call = {}): Promise<T> {
+  const response = await fetchAuthed(path, options)
   const text = await response.text()
   const payload = text ? JSON.parse(text) as { error?: { code?: string; message?: string } } : null
-  if (!response.ok) {
-    throw new ApiError(
-      response.status,
-      payload?.error?.code ?? "request_failed",
-      payload?.error?.message ?? "The request failed.",
-    )
-  }
+  if (!response.ok) throw errorFrom(response.status, payload)
   return payload as T
 }
 
@@ -151,13 +178,11 @@ export type Overview = {
 }
 
 export async function download(path: string, token: string, body: unknown): Promise<Blob> {
-  const headers = new Headers({ "Content-Type": "application/json" })
-  if (token) headers.set("Authorization", `Bearer ${token}`)
-  const response = await fetch(`${apiBase()}${path}`, { method: "POST", headers, body: JSON.stringify(body) })
+  const response = await fetchAuthed(path, { method: "POST", token, body })
   if (!response.ok) {
     const text = await response.text()
     const payload = text ? JSON.parse(text) as { error?: { code?: string; message?: string } } : null
-    throw new ApiError(response.status, payload?.error?.code ?? "request_failed", payload?.error?.message ?? "The request failed.")
+    throw errorFrom(response.status, payload)
   }
   return response.blob()
 }

@@ -86,8 +86,8 @@ func TestPhase1(t *testing.T) {
 	if err := migrator.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 4 {
-		t.Fatalf("schema_migrations = %d, want 4 after a second apply", versions)
+	if versions != 5 {
+		t.Fatalf("schema_migrations = %d, want 5 after a second apply", versions)
 	}
 
 	appPool := mustPool(t, ctx, mustUserURL(t, dbURL, "recon_app", appPassword))

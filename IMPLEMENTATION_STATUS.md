@@ -1,6 +1,94 @@
 # Implementation status
 
-Last updated: 2026-12-17. Phases 6 and 7 are implemented. Stop here. Do not start phases 8–12.
+Last updated: 2026-12-18. Phases 8–12 are implemented. Stop here. Do not start billing, foreign exchange, or more bank formats.
+
+## Phases 8–12 — assignment, benchmarks, assistant, reminders, keys
+
+### What works
+
+- After suggestions are built, payments that are each ready for the same invoice go through a size-capped assignment. A unique higher score stays ready. Equal scores, and any conflict larger than 12, stay in review. Nothing is posted. The stored algorithm name remains `match-v1`.
+- `BENCHMARKS.md` records the synthetic run: command, dataset hash, machine, and the four methods. The perfect assignment score is for those six rows only.
+- `POST /v1/workspaces/{id}/assistant` answers with outstanding and unallocated minor units, or refuses a question that asks it to confirm, post, delete, or send email. No model is called. See `AI_EVALUATION.md`.
+- A file whose name ends in `.pdf`, or whose bytes look like a PDF, returns 422 `pdf_not_imported`.
+- Import confirm, allocation, and export write a span name, duration, and workspace id. Narrations and tokens are not in those fields.
+- `POST .../invoices/{id}/reminders` inserts an outbox row with status `stored`. No SMTP client is configured.
+- An owner creates an API key. The token is returned once and stored as a SHA-256 hash. Later list responses omit it. A `recon_` bearer token can read the overview and receives 403 `api_key_readonly` on allocation.
+- A webhook URL on a private address is rejected. `http://10.0.0.1/hook` was 422. Delivery runs only when `DeliverStoredWebhooks` is called. The API does not call it during allocation; the row stays `stored`.
+- The portfolio project list at `/Users/srujanaelicherla/srujanaelicherla-portfolio` has a Recon card linking to `https://github.com/srujanaelicherla/recon`. It has no live URL and no accuracy number.
+- The outstanding sum over 10,004 issued invoices was a sequential scan at cost 483.10 after `ANALYZE`. No expression index was added.
+
+### Files created
+
+- `internal/matching/assign.go`, `internal/matching/assign_test.go`
+- `internal/eval/harness.go`, `internal/eval/harness_test.go`
+- `internal/assistant/answer.go`, `internal/assistant/answer_test.go`
+- `internal/observability/span.go`
+- `internal/apikeys/service.go`, `internal/notify/service.go`
+- `internal/api/later.go`
+- `migrations/005_later.sql`
+- `BENCHMARKS.md`, `AI_EVALUATION.md`
+
+### Files modified
+
+- `internal/matching/service.go`, `internal/api/server.go`, `internal/api/cash.go`, `internal/api/billing.go`, `internal/api/reports.go`, `internal/auth/context.go`
+- `apps/api/cmd/api/main.go`
+- `internal/integration/acceptance_test.go`, `internal/integration/phase1_test.go` (`schema_migrations` expects 5)
+- `apps/web/src/pages/WorkspaceApp.tsx`, `apps/web/src/pages/Invoices.tsx`
+- `README.md`, `IMPLEMENTATION_STATUS.md`, `docs/ENGINEERING_JOURNAL.md`, `docs/openapi/openapi.yaml`, `SECURITY.md`
+- `srujanaelicherla-portfolio/src/components/Projects.tsx` (outside this repository)
+
+### Decisions
+
+- Ties are not broken by invoice id or insertion order. Both payments wait for a person.
+- The assignment result is stored in suggestion evidence. The `algorithm` check constraint still allows only `match-v1`.
+- The 10,000-invoice plan did not use `invoices_open_idx`. The cost was low enough that an expression index was not added.
+- Reminders and webhooks default to `stored`. Loopback is allowed so a test server can receive a delivery. Other private and link-local addresses are rejected.
+- An API key resolves to the user who created it and is then forced read-only, including for an owner.
+
+### Tests actually run
+
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+TEST_DATABASE_ADMIN_URL='postgres://srujanaelicherla@localhost:5432/postgres?sslmode=disable' \
+  go test -race -count=1 -timeout 180s -v ./internal/integration -run 'TestAcceptance|TestPhase1|TestCash'
+go test -count=1 -timeout 30s -v ./internal/eval
+```
+
+Both exited 0 on 2026-12-18. `TestAcceptance` logged the sequential-scan plan above. The eval log is copied into `BENCHMARKS.md`.
+
+Frontend, from `apps/web`, exit 0: `npm run typecheck`, `npm run lint`, `npm test` (5 passed), `npm run build`.
+
+### How to run it
+
+Apply `005_later.sql` with the same migrate command as phases 6 and 7, then restart the API. No new paid service, no SMTP host, and no model key.
+
+### Outstanding
+
+- The retention job is not configured.
+- CI does not run a dependency scanner.
+- No production host is deployed, so the privacy note cannot yet name a processor.
+- A reminder stays in the outbox. Nothing sends it.
+- Webhook delivery is not started by the worker. A caller has to invoke `DeliverStoredWebhooks`.
+- Deletion of financial rows does not remove API keys, webhooks, or outbox rows.
+
+### Suggested commit message
+
+```text
+Hold tied matches for review and keep later features from posting.
+
+Score a fixed synthetic set, answer from stored figures, and store reminders and hashed read-only API keys without sending them.
+```
+
+Phases 1–7 are already on `main`. Phases 8–12 are not committed.
+
+### What to understand from these phases
+
+- Assignment refuses a tie because two equal payments cannot both be the one payment for an invoice, and picking one would be an arbitrary post.
+- A synthetic F1 of 1.000 is the score of six constructed rows after the tie was sent to review. It is not production accuracy.
+- An API key cannot post because the request is marked read-only before the allocation handler runs, even though the key belongs to an owner.
+- A reminder stays in the outbox because the default path inserts `status = stored` and does not open an SMTP connection.
+
+
 
 ## Phases 6 and 7 — MVP screens, export, demo books, deletion
 

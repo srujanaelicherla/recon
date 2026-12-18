@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { request, type PublicInvoice } from "../api"
 import { formatMoney, formatScaled } from "../money"
+import { SkeletonHandoff } from "../motion"
 
 export function PublicInvoicePage() {
   const { token } = useParams()
@@ -21,7 +22,7 @@ export function PublicInvoicePage() {
     <main className="mx-auto max-w-2xl px-6 py-16">
       <p className="serif text-2xl">Recon</p>
       {error ? <p role="alert" className="mt-8">{error}</p> : null}
-      {invoice === null && !error ? <p className="mt-8">Loading invoice…</p> : null}
+      <SkeletonHandoff ready={invoice !== null || error !== ""} lines={5}>
       {invoice ? (
         <>
           <p className="mt-8 text-sm text-muted">{invoice.business_name}</p>
@@ -42,6 +43,7 @@ export function PublicInvoicePage() {
           <p className="mt-8 text-sm text-muted">This page shows one invoice. It does not show the rest of the workspace.</p>
         </>
       ) : null}
+      </SkeletonHandoff>
       <p className="mt-10 text-sm"><Link to="/" className="underline">Recon</Link></p>
     </main>
   )

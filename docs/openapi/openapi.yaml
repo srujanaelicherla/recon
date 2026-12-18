@@ -14,6 +14,14 @@ info:
     A demonstration workspace is `POST /v1/workspaces/demo`.
     Export is `POST /v1/workspaces/{workspace_id}/reports/exports` with format csv or xlsx.
     Deletion is `POST /v1/workspaces/{workspace_id}/data-deletion`.
+    Phases 8–12 add `POST /v1/workspaces/{workspace_id}/assistant`,
+    `POST` and `GET /v1/workspaces/{workspace_id}/api-keys`,
+    `POST /v1/workspaces/{workspace_id}/api-keys/{key_id}/revoke`,
+    `POST /v1/workspaces/{workspace_id}/webhooks`,
+    `GET /v1/workspaces/{workspace_id}/notifications`, and
+    `POST /v1/workspaces/{workspace_id}/invoices/{invoice_id}/reminders`.
+    A bearer token that starts with `recon_` is an API key and can only read.
+    PDF uploads are rejected. Reminders are stored and are not emailed.
     Amounts are integers in minor units. The browser sends a Supabase access
     token or, in local and CI environments only, an HMAC development token.
     Cross-workspace identifiers return 404.

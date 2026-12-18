@@ -52,3 +52,13 @@ See `docs/adr`. The choices that will be most expensive to reverse are integer m
 - The overview query defaults to the workspace currency when the query parameter is omitted, so the existing screen keeps working.
 - Frontend typecheck, lint, 5 Vitest tests, and the production build exited 0.
 - Security checklist: retention has no job, CI has no dependency scan, and no host or Supabase project is configured. Those three stay open.
+
+## 2026-12-18 — Phases 8–12
+
+- `go test -count=1 -timeout 30s -v ./internal/eval` exited 0. On six synthetic payments, match-v1 confirmed two equal-score payments for one invoice (precision 0.333, two false positives). Assignment sent both to review (precision 1.000, zero false positives, review share 0.667). Hash `d546bf847e6c5330c068d18c38088d168566838fc34457acd98c090380204eab`. Machine: Apple M3 Pro, Darwin arm64, Go 1.27.5. Elapsed times were 7.917µs to 57.75µs. Those numbers are in `BENCHMARKS.md` and are not a real-world claim.
+- `TestAcceptance` inserted 10,000 issued invoices, analyzed the table, and explained the outstanding sum. PostgreSQL 14.19 chose a sequential scan, cost 483.10, 10,004 rows. `invoices_open_idx` was not used. No expression index was added.
+- The same acceptance run checked PDF rejection, an assistant refusal, an API key that can read and cannot allocate, a reminder left at `stored`, rejection of `http://10.0.0.1/hook`, and a loopback webhook that stayed `stored` until `DeliverStoredWebhooks` was called. `go test -race -count=1 -timeout 180s -v ./internal/integration -run 'TestAcceptance|TestPhase1|TestCash'` exited 0.
+- Frontend typecheck, lint, 5 Vitest tests, and the production build exited 0. The bundle hash changed to `index-C_CdS73b.js`.
+- The portfolio file `src/components/Projects.tsx` gained a Recon card with the GitHub URL and no live link. The portfolio dev server was not started.
+- `005_later.sql` was applied to local database `recon` at 2026-12-18 09:55. The previous API was stopped and replaced. The new process is listening on `:8080` with `auth_mode=hmac`.
+- Browser, on Demonstration books: the overview question returned “Outstanding receivables are 17700 INR minor units” and the same figure for unallocated payments. Business settings created an API key named Browser check; the token was shown once and the list kept the prefix `recon_c2cb42`. INV-2025-0001 stored a reminder and the page said no email was sent. The deletion form was not submitted. Studio Books was not changed.

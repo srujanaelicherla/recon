@@ -62,11 +62,17 @@ func (s *Service) Generate(ctx context.Context, userID, workspaceID uuid.UUID) (
 				return err
 			}
 		}
+		built := make([]Suggestion, 0, len(payments))
 		for _, payment := range payments {
 			suggestion, err := build(ctx, tx, workspaceID, payment)
 			if err != nil {
 				return err
 			}
+			built = append(built, suggestion)
+		}
+		built = Assign(built)
+		for i, payment := range payments {
+			suggestion := built[i]
 			view, err := saveSuggestion(ctx, tx, workspaceID, payment.ID, suggestion)
 			if err != nil {
 				return err

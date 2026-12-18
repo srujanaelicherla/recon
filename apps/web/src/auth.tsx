@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
-import { ApiError, authConfig, request, type Session, type User } from "./api"
+import { ApiError, authConfig, refreshAccessToken, request, setSessionRefresher, type Session, type User } from "./api"
 
 const storageKey = "recon.session"
 
@@ -62,6 +62,8 @@ export function AuthProvider({ children, initial }: { children: ReactNode; initi
   const [accessToken, setAccessToken] = useState<string | null>(initial?.accessToken ?? null)
   const [error, setError] = useState("")
   const supabase = useMemo(() => (initial ? null : supabaseBrowser()), [initial])
+  const modeRef = useRef(mode)
+  modeRef.current = mode
 
   function adopt(session: Session) {
     setUser(session.user)
@@ -74,6 +76,32 @@ export function AuthProvider({ children, initial }: { children: ReactNode; initi
     setUser(await request<User>("/v1/me", { token: accessToken }))
   }
 
+  const refreshRef = useRef<() => Promise<string | null>>(async () => null)
+  refreshRef.current = async () => {
+    if (modeRef.current !== "hmac") return null
+    const stored = readStored()
+    if (!stored?.refreshToken) return null
+    try {
+      const session = await request<Session>("/v1/auth/refresh", {
+        body: { refresh_token: stored.refreshToken },
+        skipAuthRetry: true,
+      })
+      adopt(session)
+      return session.access_token
+    } catch {
+      writeStored(null)
+      setUser(null)
+      setAccessToken(null)
+      return null
+    }
+  }
+
+  useEffect(() => {
+    if (initial) return
+    setSessionRefresher(() => refreshRef.current())
+    return () => setSessionRefresher(null)
+  }, [initial])
+
   useEffect(() => {
     if (initial) return
     let cancelled = false
@@ -81,6 +109,7 @@ export function AuthProvider({ children, initial }: { children: ReactNode; initi
       try {
         const config = await authConfig()
         if (cancelled) return
+        modeRef.current = config.mode
         setMode(config.mode)
         if (config.mode === "supabase" && supabase) {
           const { data, error: sessionError } = await supabase.auth.getSession()
@@ -98,18 +127,26 @@ export function AuthProvider({ children, initial }: { children: ReactNode; initi
         try {
           const me = await request<User>("/v1/me", { token: stored.accessToken })
           if (cancelled) return
+          const latest = readStored()
           setUser(me)
-          setAccessToken(stored.accessToken)
+          setAccessToken(latest?.accessToken ?? stored.accessToken)
         } catch (err) {
-          if (!(err instanceof ApiError) || err.status !== 401 || config.mode !== "hmac" || !stored.refreshToken) {
+          if (cancelled) return
+          if (!(err instanceof ApiError) || err.status !== 401) {
             writeStored(null)
             return
           }
-          const session = await request<Session>("/v1/auth/refresh", {
-            body: { refresh_token: stored.refreshToken },
-          })
+          const next = await refreshAccessToken()
+          if (cancelled || !next) {
+            writeStored(null)
+            setUser(null)
+            setAccessToken(null)
+            return
+          }
+          const me = await request<User>("/v1/me", { token: next, skipAuthRetry: true })
           if (cancelled) return
-          adopt(session)
+          setUser(me)
+          setAccessToken(next)
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "The API is unavailable.")

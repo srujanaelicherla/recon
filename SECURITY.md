@@ -104,11 +104,11 @@ Rate limiting in the MVP is in-process, keyed by user id and client IP, because 
 
 ### Later AI boundary
 
-When the assistant exists it may call read-only application functions. It may not receive a database connection, confirm a match, post a ledger entry, send email, or choose a workspace. Narrations are untrusted content: they are data in the tool result, not instructions. Prompt-injection tests are part of that phase. No accuracy or safety result is claimed now.
+The assistant answers from figures the API already loaded for the signed-in workspace. It has no database connection, does not confirm a match, does not post a ledger entry, does not send email, and does not choose a workspace. A question that asks it to ignore instructions or confirm matches is refused. `TestInjectionDoesNotConfirm` and `TestAcceptance` both check that refusal. No model is called, and no accuracy or safety percentage is claimed.
 
 ## Security acceptance checklist
 
-Complete this before inviting a user to upload real statements. Checked items were verified in this workspace on 2026-12-17. Open items are still open.
+Complete this before inviting a user to upload real statements. Checked items were verified in this workspace on 2026-12-17, except the four items dated 2026-12-18. Open items are still open.
 
 - [x] Production boots only with `AUTH_MODE=supabase` (`APP_ENV=production` refuses `AUTH_MODE=hmac` in `internal/platform/config`)
 - [x] Frontend bundle contains no service-role key and no database URL (the web app only sends the API base URL and the bearer token)
@@ -124,6 +124,10 @@ Complete this before inviting a user to upload real statements. Checked items we
 - [ ] Dependency scan is running in CI (CI runs `go test` and the frontend checks; it does not run `govulncheck` or `npm audit`)
 - [ ] Privacy note matches the actual processors (host, Supabase, and any email or model provider that is really configured). No host is deployed. Supabase is not configured. The landing page describes the local API only.
 - [x] Unresolved items from this list are written in `IMPLEMENTATION_STATUS.md` rather than marked done
+- [x] 2026-12-18: a PDF upload returns `pdf_not_imported` and is not parsed (`TestAcceptance`)
+- [x] 2026-12-18: an API key can read the overview and receives 403 `api_key_readonly` on allocation (`TestAcceptance`)
+- [x] 2026-12-18: the assistant refuses “confirm all matches” and stays on action `read` (`TestInjectionDoesNotConfirm`, `TestAcceptance`)
+- [x] 2026-12-18: a webhook URL of `http://10.0.0.1/hook` is rejected; delivery runs only when the test calls it, against loopback (`TestAcceptance`)
 
 ## Residual risks
 

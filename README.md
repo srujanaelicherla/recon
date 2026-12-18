@@ -4,7 +4,7 @@ Recon is a financial record-keeping and reconciliation product for freelancers, 
 
 Recon does not hold customer funds, move money, or collect card numbers.
 
-**Status: Phases 6 and 7 (MVP screens, export, demo books, and deletion) are implemented and waiting for approval.** Stop before phases 8–12. The design documents below are still the source of truth for money, duplicates, and matching.
+**Status: Phases 8–12 are implemented and waiting for approval.** Assignment holds tied payments for review, the synthetic benchmark is recorded in [BENCHMARKS.md](BENCHMARKS.md), and the assistant reads stored figures without calling a model. The design documents below are still the source of truth for money, duplicates, and matching.
 
 ## Start here
 

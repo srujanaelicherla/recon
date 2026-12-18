@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom"
 import { request, type Customer, type Invoice, type Page } from "../api"
 import { useAuth } from "../auth"
 import { formatMoney, formatScaled, idempotencyKey, lineTotal, parseScaled } from "../money"
+import { ProgressButton, SearchExpand, SkeletonHandoff } from "../motion"
 
 type Props = { workspaceId: string; currency: string; role: string }
 
@@ -10,7 +11,9 @@ export function InvoiceList({ workspaceId, currency, role }: Props) {
   const auth = useAuth()
   const [invoices, setInvoices] = useState<Invoice[] | null>(null)
   const [error, setError] = useState("")
+  const [query, setQuery] = useState("")
   const canEdit = canRecord(role)
+  const visible = (invoices ?? []).filter((invoice) => `${invoice.number ?? "Draft"} ${labelState(invoice.derived_state)}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   useEffect(() => {
     let cancelled = false
@@ -21,18 +24,22 @@ export function InvoiceList({ workspaceId, currency, role }: Props) {
   }, [auth.accessToken, workspaceId])
 
   return (
-    <main className="max-w-3xl">
-      <div className="flex items-end justify-between gap-4">
-        <h1 className="text-4xl">Invoices</h1>
-        {canEdit ? <Link to="/app/invoices/new" className="btn btn-primary">New invoice</Link> : null}
+    <main className="page">
+      <div className="page-head">
+        <h1>Invoices</h1>
+        <div className="flex min-w-0 items-center gap-2">
+          <SearchExpand value={query} onChange={setQuery} placeholder="Search invoices" />
+          {canEdit ? <Link to="/app/invoices/new" className="btn btn-primary">New invoice</Link> : null}
+        </div>
       </div>
       <p className="mt-3 text-muted">Totals are calculated in {currency} minor units and shown after the server saves them.</p>
       {error ? <p role="alert" className="mt-4 text-sm text-danger">{error}</p> : null}
-      {invoices === null ? <p className="mt-8">Loading invoices…</p> : invoices.length === 0 ? (
-        <p className="mt-8 rounded-2xl border border-line bg-card p-6">No invoices yet. A draft stays private until you issue it.</p>
-      ) : (
-        <ul className="mt-8 divide-y divide-line rounded-2xl border border-line bg-card">
-          {invoices.map((invoice) => (
+      <SkeletonHandoff ready={invoices !== null} lines={5}>
+      {invoices !== null && invoices.length === 0 ? (
+        <p className="rounded-2xl border border-line bg-card p-6">No invoices yet. A draft stays private until you issue it.</p>
+      ) : invoices !== null ? (
+        <ul className="divide-y divide-line rounded-2xl border border-line bg-card">
+          {visible.map((invoice) => (
             <li key={invoice.id}>
               <Link to={`/app/invoices/${invoice.id}`} className="flex items-baseline justify-between gap-4 px-5 py-4">
                 <span>
@@ -44,7 +51,8 @@ export function InvoiceList({ workspaceId, currency, role }: Props) {
             </li>
           ))}
         </ul>
-      )}
+      ) : null}
+      </SkeletonHandoff>
     </main>
   )
 }
@@ -129,7 +137,7 @@ export function InvoiceEditor({ workspaceId, currency, role }: Props) {
           <label className="field"><span>Tax percent</span><input required inputMode="decimal" value={tax} onChange={(e) => setTax(e.target.value)} /></label>
           <p className="text-sm text-muted">Preview {preview === null ? "—" : formatMoney(preview, currency)}. GST of 18% is 18, not 0.18.</p>
           {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
-          <button className="btn btn-primary w-fit" disabled={pending || customers.length === 0} type="submit">{pending ? "Saving…" : "Save draft"}</button>
+          <ProgressButton className="btn btn-primary w-fit" pending={pending} disabled={customers.length === 0} type="submit">{pending ? "Saving" : "Save draft"}</ProgressButton>
         </form>
       )}
     </main>
@@ -155,6 +163,25 @@ export function InvoiceDetail({ workspaceId, currency, role }: Props) {
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not load the invoice.") })
     return () => { cancelled = true }
   }, [auth.accessToken, invoiceId, workspaceId])
+
+  async function remind() {
+    if (!invoice) return
+    setPending(true)
+    setError("")
+    setMessage("")
+    try {
+      await request(`/v1/workspaces/${workspaceId}/invoices/${invoice.id}/reminders`, {
+        method: "POST",
+        token: auth.accessToken,
+        body: {},
+      })
+      setMessage("The reminder is stored. No email was sent.")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not store the reminder.")
+    } finally {
+      setPending(false)
+    }
+  }
 
   async function issue() {
     if (!invoice) return
@@ -222,7 +249,7 @@ export function InvoiceDetail({ workspaceId, currency, role }: Props) {
   }
 
   if (error && !invoice) return <main><p role="alert">{error}</p></main>
-  if (!invoice) return <main><p>Loading invoice…</p></main>
+  if (!invoice) return <main><SkeletonHandoff ready={false} lines={6}><span /></SkeletonHandoff></main>
 
   return (
     <main className="max-w-2xl">
@@ -250,6 +277,7 @@ export function InvoiceDetail({ workspaceId, currency, role }: Props) {
       {canEdit && invoice.status === "issued" ? (
         <div className="mt-8 grid gap-4">
           <button className="btn btn-secondary w-fit" type="button" disabled={pending} onClick={() => void createLink()}>Create public link</button>
+          <button className="btn btn-secondary w-fit" type="button" disabled={pending} onClick={() => void remind()}>Store a reminder</button>
           {link ? <p className="break-all text-sm">Share this link. Creating another link replaces it. <a className="underline" href={link}>{link}</a></p> : null}
           <form className="grid max-w-md gap-4" onSubmit={credit}>
             <h2 className="text-2xl">Credit note</h2>

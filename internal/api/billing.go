@@ -263,6 +263,10 @@ func (s *Server) books(w http.ResponseWriter, r *http.Request) (auth.User, works
 	if !ok {
 		return auth.User{}, workspaces.Workspace{}, false
 	}
+	if auth.ReadOnly(r.Context()) {
+		httpx.Error(w, r, http.StatusForbidden, "api_key_readonly", "This API key can read records. It cannot change them.")
+		return auth.User{}, workspaces.Workspace{}, false
+	}
 	if !workspaces.CanRecordBooks(ws.Role) {
 		httpx.Error(w, r, http.StatusForbidden, "forbidden", "You don't have permission to change invoices.")
 		return auth.User{}, workspaces.Workspace{}, false

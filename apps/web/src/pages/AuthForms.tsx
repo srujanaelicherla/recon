@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react"
 import { Link, Navigate } from "react-router-dom"
 import { useAuth } from "../auth"
+import { ProgressButton, SkeletonHandoff } from "../motion"
 
 export function LoginPage() {
   const auth = useAuth()
@@ -9,7 +10,7 @@ export function LoginPage() {
   const [message, setMessage] = useState("")
   const [pending, setPending] = useState(false)
   if (auth.user) return <Navigate to="/app" replace />
-  if (auth.loading) return <p className="p-8">Loading…</p>
+  if (auth.loading) return <main className="stage"><SkeletonHandoff ready={false} lines={4}><span /></SkeletonHandoff></main>
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -32,7 +33,7 @@ export function LoginPage() {
           <label className="field"><span>Password</span><input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
           {message ? <p role="alert" className="text-sm text-danger">{message}</p> : null}
           {auth.mode === "hmac" ? <p className="text-sm text-muted">Password reset email is available when Supabase Auth is configured. This local mode uses the password you chose when you registered.</p> : null}
-          <button className="btn btn-primary" type="submit" disabled={pending}>{pending ? "Signing in…" : "Sign in"}</button>
+          <ProgressButton className="btn btn-primary" type="submit" pending={pending}>{pending ? "Signing in" : "Sign in"}</ProgressButton>
         </form>
       )}
       {auth.mode === "supabase" && auth.supabase ? <GoogleButton /> : null}
@@ -49,7 +50,7 @@ export function SignupPage() {
   const [message, setMessage] = useState("")
   const [pending, setPending] = useState(false)
   if (auth.user) return <Navigate to="/app" replace />
-  if (auth.loading) return <p className="p-8">Loading…</p>
+  if (auth.loading) return <main className="stage"><SkeletonHandoff ready={false} lines={4}><span /></SkeletonHandoff></main>
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -72,7 +73,7 @@ export function SignupPage() {
           <label className="field"><span>Email</span><input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
           <label className="field"><span>Password</span><input type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
           {message ? <p role="alert" className="text-sm text-danger">{message}</p> : null}
-          <button className="btn btn-primary" type="submit" disabled={pending}>{pending ? "Creating…" : "Create account"}</button>
+          <ProgressButton className="btn btn-primary" type="submit" pending={pending}>{pending ? "Creating" : "Create account"}</ProgressButton>
         </form>
       )}
       <p className="mt-6 text-sm">Already registered? <Link to="/login" className="underline">Sign in</Link></p>

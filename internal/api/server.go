@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/srujanaelicherla/recon/internal/allocate"
+	"github.com/srujanaelicherla/recon/internal/apikeys"
 	"github.com/srujanaelicherla/recon/internal/auth"
 	"github.com/srujanaelicherla/recon/internal/billing"
 	"github.com/srujanaelicherla/recon/internal/db"
@@ -20,6 +21,7 @@ import (
 	"github.com/srujanaelicherla/recon/internal/imports"
 	"github.com/srujanaelicherla/recon/internal/jobs"
 	"github.com/srujanaelicherla/recon/internal/matching"
+	"github.com/srujanaelicherla/recon/internal/notify"
 	"github.com/srujanaelicherla/recon/internal/platform/config"
 	"github.com/srujanaelicherla/recon/internal/platform/httpx"
 	"github.com/srujanaelicherla/recon/internal/platform/limit"
@@ -39,6 +41,8 @@ type Server struct {
 	Allocate   *allocate.Service
 	Reports    *reports.Service
 	Demo       *demo.Service
+	Keys       *apikeys.Service
+	Notify     *notify.Service
 	AuthMode   string
 	CORSOrigin string
 	Limiter    *limit.Limiter
@@ -102,6 +106,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/reports/reconciliation", s.withAuth(s.reconciliationReport))
 	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/reports/exports", s.withAuth(s.exportReport))
 	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/data-deletion", s.withAuth(s.deleteWorkspaceData))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/assistant", s.withAuth(s.askAssistant))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/api-keys", s.withAuth(s.createAPIKey))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/api-keys", s.withAuth(s.listAPIKeys))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/api-keys/{keyID}/revoke", s.withAuth(s.revokeAPIKey))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/webhooks", s.withAuth(s.saveWebhook))
+	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/notifications", s.withAuth(s.listNotifications))
+	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/invoices/{invoiceID}/reminders", s.withAuth(s.remindInvoice))
 	mux.HandleFunc("POST /v1/workspaces/{workspaceID}/jobs/ping", s.withAuth(s.pingJob))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/jobs", s.withAuth(s.listJobs))
 	mux.HandleFunc("GET /v1/workspaces/{workspaceID}/jobs/{jobID}", s.withAuth(s.getJob))
@@ -514,6 +525,24 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		raw, err := httpx.Bearer(r)
 		if err != nil {
 			httpx.WriteError(w, r, err)
+			return
+		}
+		if strings.HasPrefix(raw, "recon_") {
+			if s.Keys == nil {
+				httpx.Error(w, r, http.StatusUnauthorized, "unauthenticated", "Sign in to continue.")
+				return
+			}
+			key, err := s.Keys.Lookup(r.Context(), raw)
+			if err != nil {
+				httpx.WriteError(w, r, err)
+				return
+			}
+			user, err := s.Auth.Current(r.Context(), key.UserID)
+			if err != nil {
+				httpx.WriteError(w, r, err)
+				return
+			}
+			next(w, r.WithContext(auth.WithReadOnly(r.Context(), user)))
 			return
 		}
 		ident, err := s.Tokens.Verify(r.Context(), raw)

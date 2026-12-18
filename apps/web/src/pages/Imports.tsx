@@ -103,7 +103,7 @@ export function ImportsPage({ workspaceId, currency, role }: Props) {
   }
 
   return (
-    <main className="max-w-3xl">
+    <main className="page">
       <h1 className="text-4xl">Imports</h1>
       <p className="mt-3 text-muted">Upload a CSV with Date, Narration, Debit, Credit, and Reference. Dates are read as DD/MM/YYYY. The same file for this account is rejected.</p>
       {error ? <p role="alert" className="mt-4 text-sm text-danger">{error}</p> : null}

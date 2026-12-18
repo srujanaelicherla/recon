@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/srujanaelicherla/recon/internal/auth"
+	"github.com/srujanaelicherla/recon/internal/observability"
 	"github.com/srujanaelicherla/recon/internal/platform/apperr"
 	"github.com/srujanaelicherla/recon/internal/platform/httpx"
 	"github.com/srujanaelicherla/recon/internal/reports"
@@ -48,6 +49,8 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	started := time.Now()
+	defer observability.Span(s.Log, "report.export", started, "workspace_id", ws.ID.String())
 	var body struct {
 		Format string `json:"format"`
 	}

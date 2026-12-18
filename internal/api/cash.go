@@ -2,14 +2,17 @@ package api
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/srujanaelicherla/recon/internal/allocate"
 	"github.com/srujanaelicherla/recon/internal/auth"
 	"github.com/srujanaelicherla/recon/internal/imports"
+	"github.com/srujanaelicherla/recon/internal/observability"
 	"github.com/srujanaelicherla/recon/internal/platform/httpx"
 	"github.com/srujanaelicherla/recon/internal/workspaces"
 )
@@ -73,6 +76,10 @@ func (s *Server) uploadImport(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(file)
 	if err != nil {
 		httpx.Error(w, r, http.StatusUnprocessableEntity, "invalid_file", "The upload could not be read.")
+		return
+	}
+	if strings.HasSuffix(strings.ToLower(header.Filename), ".pdf") || strings.Contains(http.DetectContentType(body), "pdf") {
+		httpx.Error(w, r, http.StatusUnprocessableEntity, "pdf_not_imported", "PDF bank statements are not imported. Upload a CSV or XLSX file.")
 		return
 	}
 	batch, err := s.Imports.Upload(r.Context(), user.ID, ws.ID, accountID, header.Filename, body)
@@ -167,6 +174,8 @@ func (s *Server) confirmImport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	started := time.Now()
+	defer observability.Span(s.Log, "import.confirm", started, "workspace_id", ws.ID.String())
 	batchID, ok := pathUUID(w, r, "importID", "import")
 	if !ok {
 		return
@@ -319,6 +328,8 @@ func (s *Server) createAllocation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	started := time.Now()
+	defer observability.Span(s.Log, "allocation.create", started, "workspace_id", ws.ID.String())
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		httpx.Error(w, r, http.StatusUnprocessableEntity, "invalid_json", "The request body could not be read.")
@@ -342,6 +353,19 @@ func (s *Server) createAllocation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(stored)
+	if s.Notify != nil && status < 300 {
+		var storedBody struct {
+			Allocations []struct {
+				Amount int64 `json:"amount_minor"`
+			} `json:"allocations"`
+		}
+		_ = json.Unmarshal(stored, &storedBody)
+		var amount int64
+		for _, allocation := range storedBody.Allocations {
+			amount += allocation.Amount
+		}
+		_ = s.Notify.QueueWebhook(r.Context(), user.ID, ws.ID, amount)
+	}
 }
 
 func (s *Server) reverseAllocation(w http.ResponseWriter, r *http.Request) {

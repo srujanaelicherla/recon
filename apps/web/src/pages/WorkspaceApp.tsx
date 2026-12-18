@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react"
-import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom"
+import { Link, Navigate, Route, Routes } from "react-router-dom"
 import { download, request, type Invoice, type Overview as OverviewReport, type Page, type Session, type Workspace } from "../api"
 import { useAuth } from "../auth"
 import { formatMoney } from "../money"
+import { HoldConfirm, OriginMenu, PillNav, ProgressButton, SearchExpand, SkeletonHandoff, SquashToggle } from "../motion"
 import { Customers } from "./Customers"
 import { ImportsPage } from "./Imports"
 import { InvoiceDetail, InvoiceEditor, InvoiceList } from "./Invoices"
@@ -32,7 +33,7 @@ export function WorkspaceApp() {
   }, [auth.accessToken])
 
   if (auth.loading || workspaces === null && !error) {
-    return <main className="p-8"><p>Loading your workspace…</p></main>
+    return <main className="stage"><SkeletonHandoff ready={false} lines={6}><span /></SkeletonHandoff></main>
   }
   if (error) return <main className="p-8"><p role="alert">{error}</p></main>
   if (!workspaces || workspaces.length === 0) return <Onboarding onCreated={load} />
@@ -63,37 +64,51 @@ export function WorkspaceApp() {
   )
 }
 
+const navItems = [
+  { to: "/app", label: "Overview", end: true },
+  { to: "/app/customers", label: "Customers" },
+  { to: "/app/invoices", label: "Invoices" },
+  { to: "/app/transactions", label: "Transactions" },
+  { to: "/app/imports", label: "Imports" },
+  { to: "/app/reconcile", label: "Reconcile" },
+  { to: "/app/reports", label: "Reports" },
+  { to: "/app/settings", label: "Business settings" },
+  { to: "/app/account", label: "Account" },
+]
+
 function Shell({ workspaces, active, onSwitch, children }: {
   workspaces: Workspace[]
   active: Workspace
   onSwitch: (id: string) => Promise<void>
   children: ReactNode
 }) {
+  const auth = useAuth()
+  const [query, setQuery] = useState("")
+  const visible = navItems.filter((item) => item.label.toLowerCase().includes(query.trim().toLowerCase()))
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[16rem_1fr]">
-      <aside className="border-b border-line bg-card px-4 py-5 md:min-h-screen md:border-b-0 md:border-r">
-        <Link to="/" className="serif px-2 text-2xl">Recon</Link>
-        {active.data_origin === "demo" ? <p className="mt-3 px-2 text-sm font-medium">Demonstration data</p> : null}
-        <label className="field mt-6 px-2">
-          <span>Workspace</span>
-          <select value={active.id} onChange={(event) => void onSwitch(event.target.value)}>
-            {workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-        <Link to="/app/new" className="mt-3 block px-2 text-sm underline">New workspace</Link>
-        <nav className="mt-8 grid gap-1 text-sm" aria-label="Workspace">
-          <NavLink to="/app" end className="rounded-lg px-2 py-2 hover:bg-paper">Overview</NavLink>
-          <NavLink to="/app/customers" className="rounded-lg px-2 py-2 hover:bg-paper">Customers</NavLink>
-          <NavLink to="/app/invoices" className="rounded-lg px-2 py-2 hover:bg-paper">Invoices</NavLink>
-          <NavLink to="/app/transactions" className="rounded-lg px-2 py-2 hover:bg-paper">Transactions</NavLink>
-          <NavLink to="/app/imports" className="rounded-lg px-2 py-2 hover:bg-paper">Imports</NavLink>
-          <NavLink to="/app/reconcile" className="rounded-lg px-2 py-2 hover:bg-paper">Reconcile</NavLink>
-          <NavLink to="/app/reports" className="rounded-lg px-2 py-2 hover:bg-paper">Reports</NavLink>
-          <NavLink to="/app/settings" className="rounded-lg px-2 py-2 hover:bg-paper">Business settings</NavLink>
-          <NavLink to="/app/account" className="rounded-lg px-2 py-2 hover:bg-paper">Account</NavLink>
-        </nav>
-      </aside>
-      <div className="px-6 py-8 md:px-10">{children}</div>
+    <div className="app-frame">
+      <header className="topbar">
+        <Link to="/app" className="topbar-brand">
+          <span className="topbar-mark" aria-hidden="true">R</span>
+          Recon
+        </Link>
+        <OriginMenu
+          label="Workspace"
+          value={active.id}
+          options={workspaces.map((item) => ({ id: item.id, label: item.name }))}
+          onChange={(id) => void onSwitch(id)}
+        />
+        <div className="topbar-spacer" />
+        <SearchExpand value={query} onChange={setQuery} placeholder="Find a section" />
+        <Link to="/app/account" className="topbar-user">{auth.user?.display_name || "Account"}</Link>
+      </header>
+      <div className="shell">
+        <aside className="rail">
+          <Link to="/app/new" className="block px-1 text-sm text-muted underline">New workspace</Link>
+          <PillNav items={visible} />
+        </aside>
+        <div className="stage">{children}</div>
+      </div>
     </div>
   )
 }
@@ -113,6 +128,10 @@ function Overview({ workspace, allowExport = false }: { workspace: Workspace; al
   const [error, setError] = useState("")
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
+  const [question, setQuestion] = useState("")
+  const [answer, setAnswer] = useState("")
+  const [asking, setAsking] = useState(false)
+  const [exporting, setExporting] = useState("")
 
   useEffect(() => {
     let cancelled = false
@@ -133,6 +152,7 @@ function Overview({ workspace, allowExport = false }: { workspace: Workspace; al
 
   async function exportReport(format: "csv" | "xlsx") {
     setError("")
+    setExporting(format)
     try {
       const blob = await download(`/v1/workspaces/${workspace.id}/reports/exports`, auth.accessToken ?? "", { format })
       const url = URL.createObjectURL(blob)
@@ -143,59 +163,99 @@ function Overview({ workspace, allowExport = false }: { workspace: Workspace; al
       URL.revokeObjectURL(url)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not export the report.")
+    } finally {
+      setExporting("")
+    }
+  }
+
+  async function ask(event: FormEvent) {
+    event.preventDefault()
+    setError("")
+    setAnswer("")
+    setAsking(true)
+    try {
+      const reply = await request<{ answer: string }>(`/v1/workspaces/${workspace.id}/assistant`, {
+        method: "POST",
+        token: auth.accessToken,
+        body: { question },
+      })
+      setAnswer(reply.answer)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not answer that question.")
+    } finally {
+      setAsking(false)
     }
   }
 
   const empty = report !== null && report.invoiced_minor === 0 && report.cash_in_minor === 0
 
   return (
-    <main>
-      <p className="text-sm text-muted">{workspace.role} · {workspace.base_currency} · {workspace.timezone}</p>
-      <h1 className="mt-2 text-4xl">{workspace.name}</h1>
-      <section className="mt-8 max-w-2xl rounded-2xl border border-line bg-card p-6">
-        {error ? <p role="alert">{error}</p> : null}
+    <main className="page">
+      <header className="page-head">
+        <div>
+          <p className="text-sm text-muted">{workspace.role} · {workspace.base_currency} · {workspace.timezone}</p>
+          <h1 className="mt-1">{workspace.name}</h1>
+        </div>
         <div className="flex flex-wrap gap-3">
           <label className="field"><span>From</span><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
           <label className="field"><span>To</span><input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
         </div>
-        {report === null && !error ? <p className="mt-4">Loading figures…</p> : null}
+      </header>
+      {error ? <p role="alert" className="mt-4">{error}</p> : null}
+      <SkeletonHandoff ready={report !== null || error !== ""} lines={4}>
         {empty ? (
-          <p className="mt-4 leading-relaxed text-muted">
+          <p className="panel mt-4 leading-relaxed text-muted">
             No invoices or payments in this range. <Link className="underline" to="/app/invoices/new">Create an invoice</Link> or <Link className="underline" to="/app/imports">import a statement</Link>.
           </p>
         ) : null}
         {report && !empty ? (
           <>
-            <h2 className="mt-4 text-2xl">{formatMoney(report.outstanding_minor, report.currency)} outstanding</h2>
-            <p className="mt-3 text-sm text-muted">
-              Invoiced {formatMoney(report.invoiced_minor, report.currency)} · overdue {formatMoney(report.overdue_minor, report.currency)} · cash in {formatMoney(report.cash_in_minor, report.currency)} · unallocated {formatMoney(report.unallocated_minor, report.currency)} · cash out {formatMoney(report.cash_out_minor, report.currency)}. Reconciliation rate {(report.reconciliation_rate_bps / 100).toFixed(2)}%. These are {report.currency} rows only.
-            </p>
-            <ul className="mt-4 grid gap-2 text-sm">
-              {(report.aging ?? []).map((bucket) => (
-                <li key={bucket.bucket} className="flex justify-between gap-4">
-                  <span>{agingLabels[bucket.bucket] ?? bucket.bucket}</span>
-                  <span>{formatMoney(bucket.amount_minor, report.currency)}</span>
-                </li>
-              ))}
-            </ul>
-            <ul className="mt-4 grid gap-2 text-sm">
-              {invoices.slice(0, 5).map((invoice) => (
-                <li key={invoice.id} className="flex justify-between gap-4">
-                  <Link to={`/app/invoices/${invoice.id}`} className="underline">{invoice.number}</Link>
-                  <span>{formatMoney(invoice.outstanding_minor, invoice.currency)}</span>
-                </li>
-              ))}
-            </ul>
+            <section className="stat-grid">
+              <p className="stat"><span>Outstanding</span><strong>{formatMoney(report.outstanding_minor, report.currency)}</strong></p>
+              <p className="stat"><span>Invoiced</span><strong>{formatMoney(report.invoiced_minor, report.currency)}</strong></p>
+              <p className="stat"><span>Cash in</span><strong>{formatMoney(report.cash_in_minor, report.currency)}</strong></p>
+              <p className="stat"><span>Unallocated</span><strong>{formatMoney(report.unallocated_minor, report.currency)}</strong></p>
+            </section>
+            <div className="split">
+              <section className="panel">
+                <h2>Aging</h2>
+                <p className="mt-1 text-sm text-muted">Overdue {formatMoney(report.overdue_minor, report.currency)} · cash out {formatMoney(report.cash_out_minor, report.currency)} · reconciled {(report.reconciliation_rate_bps / 100).toFixed(2)}%.</p>
+                <ul className="mt-4 grid gap-2 text-sm">
+                  {(report.aging ?? []).map((bucket) => (
+                    <li key={bucket.bucket} className="flex justify-between gap-4">
+                      <span>{agingLabels[bucket.bucket] ?? bucket.bucket}</span>
+                      <span>{formatMoney(bucket.amount_minor, report.currency)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+              <section className="panel">
+                <h2>Open invoices</h2>
+                <ul className="mt-4 grid gap-2 text-sm">
+                  {invoices.slice(0, 5).map((invoice) => (
+                    <li key={invoice.id} className="flex justify-between gap-4">
+                      <Link to={`/app/invoices/${invoice.id}`} className="underline">{invoice.number}</Link>
+                      <span>{formatMoney(invoice.outstanding_minor, invoice.currency)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <form className="mt-4 grid gap-3" onSubmit={ask}>
+                  <label className="field"><span>Ask about these figures</span><input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="How much is still outstanding?" /></label>
+                  <ProgressButton className="btn btn-secondary w-fit" pending={asking} type="submit">{asking ? "Asking" : "Ask"}</ProgressButton>
+                  {answer ? <p className="text-sm leading-relaxed">{answer}</p> : null}
+                </form>
+              </section>
+            </div>
           </>
         ) : null}
-        {allowExport ? (
-          <div className="mt-4 flex flex-wrap gap-3">
-            <button className="btn btn-secondary" type="button" onClick={() => void exportReport("csv")}>Export CSV</button>
-            <button className="btn btn-secondary" type="button" onClick={() => void exportReport("xlsx")}>Export XLSX</button>
-          </div>
-        ) : null}
-        <p className="mt-4 text-sm text-muted">Automatic match posting is {workspace.auto_confirm_strict ? "on" : "off"}.</p>
-      </section>
+      </SkeletonHandoff>
+      {allowExport ? (
+        <div className="mt-4 flex flex-wrap gap-3">
+          <ProgressButton className="btn btn-secondary" pending={exporting === "csv"} type="button" onClick={() => void exportReport("csv")}>Export CSV</ProgressButton>
+          <ProgressButton className="btn btn-secondary" pending={exporting === "xlsx"} type="button" onClick={() => void exportReport("xlsx")}>Export XLSX</ProgressButton>
+        </div>
+      ) : null}
+      <p className="mt-4 text-sm text-muted">Automatic match posting is {workspace.auto_confirm_strict ? "on" : "off"}. These are {workspace.base_currency} rows only.</p>
     </main>
   )
 }
@@ -263,7 +323,7 @@ function Onboarding({ onCreated, embedded = false }: { onCreated: () => Promise<
           </select>
         </label>
         {message ? <p role="alert" className="text-sm text-danger">{message}</p> : null}
-        <button className="btn btn-primary" disabled={pending} type="submit">{pending ? "Saving…" : "Create workspace"}</button>
+        <ProgressButton className="btn btn-primary" pending={pending} type="submit">{pending ? "Saving" : "Create workspace"}</ProgressButton>
       </form>
       <button className="btn btn-secondary mt-4" type="button" disabled={pending} onClick={() => void openDemo()}>Open demonstration books</button>
     </main>
@@ -360,15 +420,67 @@ function WorkspaceSettings({ workspace, onSaved }: { workspace: Workspace; onSav
           <input disabled={!canEdit} type="number" min={1} max={365} value={form.file_retention_days} onChange={(e) => setForm({ ...form, file_retention_days: Number(e.target.value) })} />
         </label>
         <label className="field"><span>Payment instructions</span><textarea disabled={!canEdit} value={form.payment_instructions} onChange={(e) => setForm({ ...form, payment_instructions: e.target.value })} /></label>
-        <label className="flex items-center gap-2 text-sm">
-          <input disabled={!canEdit} type="checkbox" checked={form.auto_confirm_strict} onChange={(e) => setForm({ ...form, auto_confirm_strict: e.target.checked })} />
-          Automatically post strict matches when reconciliation exists
-        </label>
+        <div className="flex items-center justify-between gap-4 rounded-2xl border border-line px-4 py-3">
+          <span className="text-sm">Automatically post strict matches when reconciliation exists</span>
+          <SquashToggle
+            checked={form.auto_confirm_strict}
+            disabled={!canEdit}
+            label="Automatically post strict matches"
+            onChange={(next) => setForm({ ...form, auto_confirm_strict: next })}
+          />
+        </div>
         {message ? <p role="status" className="text-sm">{message}</p> : null}
-        {canEdit ? <button className="btn btn-primary" disabled={pending} type="submit">{pending ? "Saving…" : "Save settings"}</button> : null}
+        {canEdit ? <ProgressButton className="btn btn-primary" pending={pending} type="submit">{pending ? "Saving" : "Save settings"}</ProgressButton> : null}
       </form>
+      {workspace.role === "owner" ? <ApiKeys workspaceId={workspace.id} /> : null}
       {workspace.role === "owner" ? <DeleteBooks workspaceId={workspace.id} onDeleted={onSaved} /> : null}
     </main>
+  )
+}
+
+function ApiKeys({ workspaceId }: { workspaceId: string }) {
+  const auth = useAuth()
+  const [name, setName] = useState("")
+  const [token, setToken] = useState("")
+  const [keys, setKeys] = useState<Array<{ id: string; name: string; prefix: string }>>([])
+  const [message, setMessage] = useState("")
+
+  useEffect(() => {
+    request<{ data: Array<{ id: string; name: string; prefix: string }> }>(`/v1/workspaces/${workspaceId}/api-keys`, { token: auth.accessToken })
+      .then((page) => setKeys(page.data))
+      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : "Could not load API keys."))
+  }, [auth.accessToken, workspaceId, token])
+
+  async function create(event: FormEvent) {
+    event.preventDefault()
+    setMessage("")
+    try {
+      const created = await request<{ token: string }>(`/v1/workspaces/${workspaceId}/api-keys`, {
+        method: "POST",
+        token: auth.accessToken,
+        body: { name },
+      })
+      setToken(created.token)
+      setName("")
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Could not create the key.")
+    }
+  }
+
+  return (
+    <section className="mt-12 grid gap-4 border-t border-line pt-8">
+      <h2 className="text-2xl">API keys</h2>
+      <p className="text-sm text-muted">A key can read this workspace. It cannot allocate a payment or change an invoice. The token is shown once.</p>
+      <form className="flex flex-wrap items-end gap-3" onSubmit={create}>
+        <label className="field"><span>Name</span><input value={name} onChange={(event) => setName(event.target.value)} required /></label>
+        <button className="btn btn-secondary" type="submit">Create key</button>
+      </form>
+      {token ? <p className="break-all text-sm">Copy this token now. It will not be shown again. {token}</p> : null}
+      {message ? <p role="status" className="text-sm">{message}</p> : null}
+      <ul className="text-sm">
+        {keys.map((key) => <li key={key.id}>{key.name} · {key.prefix}</li>)}
+      </ul>
+    </section>
   )
 }
 
@@ -378,8 +490,7 @@ function DeleteBooks({ workspaceId, onDeleted }: { workspaceId: string; onDelete
   const [message, setMessage] = useState("")
   const [pending, setPending] = useState(false)
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault()
+  async function deleteRecords() {
     setPending(true)
     setMessage("")
     try {
@@ -395,12 +506,12 @@ function DeleteBooks({ workspaceId, onDeleted }: { workspaceId: string; onDelete
   }
 
   return (
-    <form className="mt-12 grid gap-4 border-t border-line pt-8" onSubmit={onSubmit}>
+    <form className="mt-12 grid gap-4 border-t border-line pt-8" onSubmit={(event) => event.preventDefault()}>
       <h2 className="text-2xl">Delete financial records</h2>
       <p className="text-sm text-muted">Enter your password. Invoices, payments, imports, and allocations are removed. Workspace settings stay.</p>
       <label className="field"><span>Password</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
       {message ? <p role="status" className="text-sm">{message}</p> : null}
-      <button className="btn w-fit" disabled={pending} type="submit">{pending ? "Deleting…" : "Delete records"}</button>
+      <HoldConfirm label="Hold to delete" disabled={pending || password.length === 0} onConfirm={() => void deleteRecords()} />
     </form>
   )
 }

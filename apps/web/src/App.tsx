@@ -5,6 +5,7 @@ import { Landing } from "./pages/Landing"
 import { LoginPage, SignupPage } from "./pages/AuthForms"
 import { PublicInvoicePage } from "./pages/PublicInvoice"
 import { WorkspaceApp } from "./pages/WorkspaceApp"
+import { SkeletonHandoff } from "./motion"
 
 export function AppRoutes() {
   return (
@@ -21,7 +22,7 @@ export function AppRoutes() {
 
 function Protected({ children }: { children: ReactNode }) {
   const auth = useAuth()
-  if (auth.loading) return <main className="p-8"><p>Loading…</p></main>
+  if (auth.loading) return <main className="stage"><SkeletonHandoff ready={false} lines={5}><span /></SkeletonHandoff></main>
   if (!auth.user) return <Navigate to="/login" replace />
   return children
 }
